@@ -1,0 +1,135 @@
+# UK Gas & Power Grid for Indigo
+
+Live data about the electricity grid where you live, in [Indigo](https://www.indigodomo.com):
+
+- **Grid Intensity Monitor**: regional carbon intensity, generation mix, the intensity forecast, plus Elexon system price, demand, generation and interconnector flows. Use it to run appliances, EV charging or heating when the grid is cleanest or cheapest.
+- **Power Cut Monitor**: live power cuts and planned work near your home, from your network operator's open data, with triggers for when the power goes off and comes back.
+
+No accounts or API keys are needed.
+
+UK Gas & Power Grid replaces the **UK Power Grid** and **Grid Intensity** plugins. See [Moving from an earlier plugin](#moving-from-an-earlier-plugin). Gas network monitoring is planned; see [ROADMAP.md](ROADMAP.md).
+
+## Grid Intensity Monitor
+
+| Group | States |
+| --- | --- |
+| Intensity | `currentIntensity` (gCO2/kWh), `currentIntensityIndex` (very low to very high), `currentRegion` |
+| Generation mix (%) | `currentBiomass`, `currentCoal`, `currentImports`, `currentGas`, `currentNuclear`, `currentOther`, `currentHydro`, `currentSolar`, `currentWind`, `currentRenewables` (solar + wind + hydro), `currentFossil` (gas + coal) |
+| Elexon | `currentPrice` (system price, £/MWh), `currentDemand`, `currentGeneration`, `currentTransfers` (net interconnector imports) (GW) |
+| Interconnectors (GW, + = importing) | `currentBelgium`, `currentDenmark`, `currentFrance`, `currentIreland`, `currentNetherlands`, `currentNorway`, `currentPumpedStorage`, `currentBatteryStorage` |
+| Forecast | `forecastNextLowIntensity`, `forecastData` (JSON list of time, intensity, index) |
+| Averages | `today24hAvgIntensity` (next 24h forecast), `today24hAvgPrice` (last 48 half-hours), `today24hAvgDemand` (last 24h) |
+| Trend | `forecastNextIntensity`, `intensityTrend` (rising / falling / steady) |
+| Cleanest window | `bestWindowStart`, `bestWindowEnd`, `bestWindowAverage`, `bestWindowStartsIn`, `bestWindowNow`, `bestWindowSummary` |
+| Market | `marketPrice` (wholesale market index price, £/MWh) |
+| Grid warnings | `gridWarningActive`, `gridWarningUpcoming`, `gridWarningType`, `gridWarningStart`, `gridWarningEnd`, `gridWarningShortfall` (MW), `gridWarningSummary` |
+| Status | `lastUpdate`, `elexonEnabled` |
+
+Notes:
+
+- With a postcode, intensity and the generation mix are for your region. Regional intensity is the half-hour forecast; regions don't publish an "actual" figure. Without a postcode, national data is used.
+- The system price is the latest half-hour Elexon has published, which usually lags by an hour or two.
+- `currentBatteryStorage` is kept for compatibility but stays blank, because no public feed for it has been found yet.
+
+**Triggers.**
+- Intensity below or above a threshold.
+- Intensity index changes (to any or a given level).
+- Price below a threshold, using either the system or the market price.
+- Renewables above a threshold.
+- Cleanest Window Started.
+- Grid Warning Issued.
+- Grid Warning Period Started.
+
+Threshold triggers fire **once when the threshold is crossed**, not on every update while the condition holds.
+
+**Cleanest window.** Set a length (e.g. 3 hours for a dishwasher or EV top-up) and a look-ahead in the device. The plugin keeps the lowest-carbon run of that length up to date as the forecast changes. The forecast often reaches only 9 to 24 hours ahead, and `bestWindowSummary` says when it falls short of your look-ahead.
+
+**Grid warnings.** When the grid is short of spare generation, NESO issues an *Electricity Margin Notice* for a time window, e.g. weekday evenings in a cold snap. The plugin tracks these, including updates and cancellations, so you can trim non-essential use or join in demand-flexibility events.
+
+**Actions.** *Force Update (Grid Intensity)*, *Get Forecast Data* (next N hours into a variable) and *Find Cleanest Time*, which writes JSON with the start, end and average for any length into a variable.
+
+**Settings.** Postcode (full, first part only, or blank for national), update frequency (5 to 60 minutes), switches for forecast, generation mix, Elexon data and grid warnings, and the cleanest window length and look-ahead.
+
+## Power Cut Monitor
+
+Currently covers **Northern Powergrid** (North East England, Yorkshire and northern Lincolnshire). More operators will follow; see [ROADMAP.md](ROADMAP.md).
+
+The device is a sensor, so it works with HomeKit bridges. It turns on for unplanned power cuts affecting your area, and optionally for planned work too.
+
+Each monitor watches your postcode, any extra postcodes you add, and everything within a radius you choose. What counts as affecting you:
+
+- Any incident at your postcode or a watched postcode turns the device on.
+- High-voltage or "Large Area" faults within the radius turn it on too, since they can cut supply over a wider area.
+- Low-voltage faults found only by radius are shown as *nearby* (`nearbyPowerCut`, `nearbySummary`) without turning the device on, because they only affect the streets fed by one local substation. Extra postcodes help on new-build estates run by an independent network operator (IDNO, such as GTC). Faults on the main network that feed your estate show up against neighbouring streets supplied directly by the operator, even if your own postcode never appears.
+
+**Supply number (recommended).** Choose the first two digits of the long number on your electricity bill (the 13-digit supply number or MPAN). That tells the plugin exactly which network your home is on, e.g. 15 for Northern Powergrid or 27 for GTC, an independent network common on new-build estates. It also tells the plugin who to call. Only those two digits are stored.
+
+**Substation matching (optional).** Add a free Northern Powergrid API key in the plugin settings. To get one, sign in at northernpowergrid.opendatasoft.com, then go to Account, Portal Settings, API keys, and *Generate a new API key*; "Browse all datasets" is enough. The monitor then finds the distribution substation serving your home and the upstream site feeding it, and counts:
+
+- any fault in your substation's area;
+- any high-voltage fault fed from the same upstream site.
+
+This works even when no postcode near you is listed. It follows Northern Powergrid's model of its own network. On an independent network, your house power detection (below) is still the final word on whether you're actually off.
+
+**House power detection (optional).** Point the monitor at any Indigo device state that knows when your mains supply drops, such as a UPS "on battery" state (value `true`) or a mains-only sensor's online state. The plugin then:
+
+- reacts the moment that state changes;
+- checks the operator feed straight away, and every 2 minutes while you're off;
+- explains what's happening in `diagnosis`. That's either "Northern Powergrid reports INCD-…, estimated back by 03:00", or "not reported yet, check your consumer unit; if it's not tripped, contact …". Fill in *Who to call if not reported* with your IDNO, e.g. "GTC on 0800 032 6990".
+
+With house detection set, house power decides whether the device is on, since operator listings can lag behind restoration or name a neighbouring street on a different network.
+
+**History.** The monitor records power cuts for about 13 months: `lastPowerCut`, `lastPowerCutDuration`, `lastPowerCutReference` and `powerCutsLast12Months`. With house detection these are real outages at home. Without it, they're unplanned incidents affecting you.
+
+**States.** status, powerCut, plannedWork, plannedUpcoming, incidentCount, reference, nature, networkLevel, cause, progress (the operator's own update), reason, matchedBy, matchedPostcodes, distance, customersAffected, startTime, estimatedRestoration, restorationWindow, minutesToRestoration, otherIncidents, recentlyRestored, nearbyPowerCut, nearbyCount, nearbySummary, networkOperator, networkType, emergencyNumber, substation, upstreamSite, housePower, diagnosis, lastPowerCut, lastPowerCutDuration, lastPowerCutMinutes, lastPowerCutReference, powerCutsLast12Months, provider, feedOk, lastError, lastUpdate.
+
+**Triggers.** Each can target one monitor or any monitor:
+- Power Cut Started Nearby (can include or ignore planned work).
+- Power Restored (can include or ignore planned work).
+- Estimated Restoration Time Changed.
+- Planned Work Announced.
+- Planned Work Starting Soon (a set number of minutes before).
+- House Power Lost.
+- House Power Restored.
+
+When the plugin starts, incidents already in progress are recorded without firing triggers, so restarting Indigo doesn't set off your automations. Northern Powergrid doesn't document its `isaffected` field; the plugin reads 1 as "power still off at this postcode". Please open an issue if a monitor disagrees with reality. In an emergency, call **105**.
+
+## Plugin settings and menu
+
+- How often to check for power cuts (default 5 minutes; all monitors share one download) and debug logging.
+- Menu: *Update All Devices Now*, *Log Power Cuts Near Each Monitor* and *Toggle Debug Logging*.
+- High-churn states (`lastUpdate`, `forecastData`, `bestWindowStartsIn`, `minutesToRestoration`, `lastPowerCutMinutes`, `lastPowerCutDuration`) are excluded from SQL Logger history automatically.
+
+## Moving from an earlier plugin
+
+UK Gas & Power Grid has a new plugin ID, so Indigo treats it as a separate plugin and existing devices don't carry over automatically. The device types and all state names are unchanged, so moving is quick:
+
+1. Install UK Gas & Power Grid and recreate your monitors with the same settings. Copy your Northern Powergrid API key into the new plugin's settings if you use one.
+2. Point your triggers, control pages and scripts at the new devices.
+3. Disable the old plugin.
+
+**From UK Power Grid (1.00.4 or 1.00.5):** everything works the same. Only the name and plugin ID changed. Power cut history doesn't carry over.
+
+**From Grid Intensity (1.00.x):** create a **Grid Intensity Monitor** with the same postcode. Two behaviour changes:
+
+- The threshold triggers fire once on crossing instead of on every update.
+- Most Elexon values, regional intensity and the 48-hour forecast now actually populate.
+
+## Requirements and install
+
+Indigo 2022.1 or later (Python 3). Download the `UKGasPowerGrid…indigoPlugin.zip` file from the [latest release](../../releases/latest), unzip it and double-click to install. Indigo installs `requests` on first start.
+
+## Credits
+
+This plugin uses data from:
+
+- **Carbon Intensity API**, by NESO.
+- **Elexon Insights (BMRS)**.
+- **Northern Powergrid Open Data**, under the Northern Powergrid Open Data Licence.
+- **[postcodes.io](https://postcodes.io)**, using Ordnance Survey, Royal Mail and ONS data.
+
+UK Gas & Power Grid is independent and isn't affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.
+
+## Licence
+
+MIT, Durosity

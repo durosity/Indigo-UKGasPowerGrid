@@ -1,0 +1,1297 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+UK Gas & Power Grid - Indigo plugin
+
+Two device types:
+  Grid Intensity Monitor  carbon intensity, generation mix, forecast and
+                          Elexon price / demand / interconnector data
+                          (carried over from the Grid Intensity plugin with
+                          identical state IDs; data layer in grid_data.py)
+  Power Cut Monitor       live power cuts and planned work near your home
+                          from the network operators' open data. v1 covers
+                          Northern Powergrid; each region is a provider in
+                          providers/, matching lives in matching.py.
+
+Devices share downloads: one power cut feed download per check for all
+monitors, and grid data is cached for a few minutes across devices.
+
+MIT License - Durosity
+"""
+
+import json
+import re
+import time
+from datetime import timedelta
+from datetime import datetime, timezone
+
+import indigo  # noqa
+import requests
+
+from grid_data import GridData, GridDataError, best_window, outward_code
+from networks import describe as describe_network, menu_items as network_menu_items
+from npg_network import NetworkDataError, NpgNetwork
+from matching import (OFF, PLANNED_OFF, PLANNED_UPCOMING, RESTORED,
+                      Watch, haversine_km, match_incidents)
+from providers import PROVIDERS, ProviderError, normalise_postcode, pretty_postcode
+
+POSTCODES_IO = "https://api.postcodes.io/postcodes/"
+POSTCODE_RE = re.compile(r"^[A-Z]{1,2}[0-9][A-Z0-9]?[0-9][A-Z]{2}$")
+MIN_POLL_MIN, MAX_POLL_MIN = 2, 60
+FAILS_BEFORE_ERROR = 3          # consecutive failed downloads tolerated quietly
+KM_PER_MILE = 1.609344
+NPG_REGIONS = ("North East", "Yorkshire and The Humber")
+
+# States that change on every poll; kept out of the SQL Logger history
+SQL_IGNORE = {
+    "powerCutMonitor": "lastUpdate,minutesToRestoration,minutesToRestoration.ui,lastPowerCutMinutes,lastPowerCutDuration",
+    "gridIntensity": "lastUpdate,forecastData,bestWindowStartsIn,bestWindowStartsIn.ui",
+}
+AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
+AREA_LOOKUPS_PER_POLL = 30
+AREA_RETRY_SECS = 15 * 60
+HISTORY_DAYS = 400             # power cut history kept per monitor
+HOUSE_POLL_SECS = 120           # check the feed this often while the house is off
+LOW_INTENSITY = 100             # gCO2/kWh for forecastNextLowIntensity (as in Grid Intensity)
+GRID_FUELS = {"biomass": "currentBiomass", "coal": "currentCoal", "imports": "currentImports",
+              "gas": "currentGas", "nuclear": "currentNuclear", "other": "currentOther",
+              "hydro": "currentHydro", "solar": "currentSolar", "wind": "currentWind"}
+GRID_COUNTRIES = {"Belgium": "currentBelgium", "Denmark": "currentDenmark", "France": "currentFrance",
+                  "Ireland": "currentIreland", "Netherlands": "currentNetherlands", "Norway": "currentNorway"}
+
+
+def fmt_time(dt):
+    """Local time: '14:30' today, otherwise 'Mon 15 Dec 14:30'."""
+    if not dt:
+        return ""
+    local = dt.astimezone()
+    if local.date() == datetime.now().date():
+        return local.strftime("%H:%M")
+    return local.strftime("%a %d %b %H:%M")
+
+
+class Plugin(indigo.PluginBase):
+
+    def __init__(self, pluginId, pluginDisplayName, pluginVersion, pluginPrefs, **kwargs):
+        super().__init__(pluginId, pluginDisplayName, pluginVersion, pluginPrefs, **kwargs)
+        self.debug = pluginPrefs.get("showDebugInfo", False)
+        self.session = requests.Session()
+        self.session.headers.update({
+            "User-Agent": f"Indigo-UKGasPowerGrid/{pluginVersion} (+https://github.com/durosity/Indigo-UKGasPowerGrid)",
+            "Accept": "application/json",
+        })
+        self.runtime = {}       # power cut dev.id -> per-device memory used for events
+        self.grid_rt = {}       # grid intensity dev.id -> schedule, previous values, error flags
+        self.grid = GridData(self.session)
+        self.house_watch = {}   # watched device id -> set of monitor ids
+        self.npg = NpgNetwork(self.session)
+        self.inc_areas = {}     # incident ref -> substation area (or None)
+        self.area_logged = ""   # last substation-lookup error logged (logged once)
+        try:
+            self.history = json.loads(pluginPrefs.get("history", "{}") or "{}")
+        except ValueError:
+            self.history = {}
+        self.feeds = {}         # provider id -> latest download result
+        self.triggers = {}      # trigger.id -> trigger
+        self.next_poll = 0
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+    def startup(self):
+        self.logger.debug("UK Gas & Power Grid starting")
+        indigo.devices.subscribeToChanges()   # for house mains detection
+
+    def shutdown(self):
+        self.session.close()
+
+    def deviceStartComm(self, dev):
+        dev.stateListOrDisplayStateIdChanged()
+        self._set_sql_ignore(dev)
+        if dev.deviceTypeId == "gridIntensity":
+            # regional_ok: once regional data has worked for this postcode, a later regional
+            # failure keeps the last values instead of flipping to national (which would
+            # jump the figures and could fire threshold triggers falsely)
+            self.grid_rt[dev.id] = {"next": 0, "prev": {}, "failing": set(), "warned": "",
+                                    "regional_ok": "", "notices": None}
+            self.logger.debug(f"{dev.name}: started")
+            return
+        self.runtime[dev.id] = {
+            "baseline": False,      # first result after start is recorded silently
+            "off": {},              # ref -> planned? for incidents that were off
+            "upcoming": set(),
+            "etr": {},              # ref -> etr datetime
+            "house": None,          # True = house mains off, False = on, None = unknown / not set
+            "soon": set(),          # (trigger id, ref) already fired for "starting soon"
+            "area": None,           # home substation area, if looked up
+            "area_checked": 0,
+        }
+        self._register_house(dev)
+        self._house_check(dev, render=False)
+        provider = PROVIDERS.get(dev.pluginProps.get("provider", ""))
+        dev.updateStateOnServer("provider", provider.name if provider else "")
+        self.next_poll = 0          # check straight away
+        self.logger.debug(f"{dev.name}: started")
+
+    def deviceStopComm(self, dev):
+        self.runtime.pop(dev.id, None)
+        for ids in self.house_watch.values():
+            ids.discard(dev.id)
+        self.grid_rt.pop(dev.id, None)
+
+    def triggerStartProcessing(self, trigger):
+        self.triggers[trigger.id] = trigger
+
+    def triggerStopProcessing(self, trigger):
+        self.triggers.pop(trigger.id, None)
+
+    def runConcurrentThread(self):
+        try:
+            while True:
+                if time.time() >= self.next_poll:
+                    self._poll_all()
+                    self.next_poll = time.time() + self._poll_seconds()
+                for dev_id, rt in list(self.grid_rt.items()):
+                    if time.time() < rt["next"]:
+                        continue
+                    try:
+                        dev = indigo.devices[dev_id]
+                    except KeyError:
+                        continue
+                    if not (dev.enabled and dev.configured):
+                        continue
+                    try:
+                        self._update_grid(dev, rt)
+                    except Exception:
+                        self.logger.exception(f"{dev.name}: error updating")
+                    rt["next"] = time.time() + self._grid_seconds(dev)
+                self.sleep(1)
+        except self.StopThread:
+            pass
+
+    def _set_sql_ignore(self, dev):
+        wanted = SQL_IGNORE.get(dev.deviceTypeId)
+        props = dev.sharedProps
+        if wanted and props.get("sqlLoggerIgnoreStates") != wanted:
+            props["sqlLoggerIgnoreStates"] = wanted
+            dev.replaceSharedPropsOnServer(props)
+
+    @staticmethod
+    def _grid_seconds(dev):
+        try:
+            return max(300, int(dev.pluginProps.get("updateFrequency", 900)))
+        except (TypeError, ValueError):
+            return 900
+
+    def _poll_seconds(self):
+        try:
+            mins = int(self.pluginPrefs.get("pollMinutes", 5))
+        except (TypeError, ValueError):
+            mins = 5
+        secs = max(MIN_POLL_MIN, min(MAX_POLL_MIN, mins)) * 60
+        if any(rt.get("house") for rt in self.runtime.values()):
+            secs = min(secs, HOUSE_POLL_SECS)   # watch closely while the house is off
+        return secs
+
+    # ------------------------------------------------------------------
+    # Plugin config
+    # ------------------------------------------------------------------
+    def validatePrefsConfigUi(self, valuesDict):
+        errors = indigo.Dict()
+        try:
+            mins = int(valuesDict.get("pollMinutes", 5))
+            if not MIN_POLL_MIN <= mins <= MAX_POLL_MIN:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["pollMinutes"] = f"Enter a whole number from {MIN_POLL_MIN} to {MAX_POLL_MIN}."
+        if errors:
+            return False, valuesDict, errors
+        return True, valuesDict
+
+    def closedPrefsConfigUi(self, valuesDict, userCancelled):
+        if not userCancelled:
+            self.debug = valuesDict.get("showDebugInfo", False)
+            self.logger.info(f"Debug logging {'enabled' if self.debug else 'disabled'}")
+            self.next_poll = time.time() + self._poll_seconds()
+
+    # ------------------------------------------------------------------
+    # Device config
+    # ------------------------------------------------------------------
+    def providerList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        return [(p.id, p.name) for p in PROVIDERS.values()]
+
+    def getDeviceList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Grid Intensity devices, for Grid Intensity events and actions."""
+        return [(str(d.id), d.name) for d in indigo.devices.iter("self.gridIntensity")]
+
+    def monitorListWithAny(self, filter="", valuesDict=None, typeId="", targetId=0):
+        items = [("any", "Any monitor")]
+        items += [(str(d.id), d.name) for d in indigo.devices.iter("self.powerCutMonitor")]
+        return items
+
+    def houseDeviceList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        items = [(d.name, str(d.id)) for d in indigo.devices.iter()
+                 if d.pluginId != self.pluginId and d.id != targetId]
+        return [("none", "None (don't watch house power)")] + [(i, n) for n, i in sorted(items, key=lambda x: x[0].lower())]
+
+    def houseStateList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        hid = (valuesDict or {}).get("houseDevice", "none")
+        try:
+            states = indigo.devices[int(hid)].states
+        except (KeyError, TypeError, ValueError):
+            return [("", "Choose a device first")]
+        return [(k, f"{k}  (now: {v})") for k, v in sorted(states.items()) if not k.endswith(".ui")]
+
+    def houseDeviceChanged(self, valuesDict, typeId="", devId=0):
+        valuesDict["houseState"] = ""
+        return valuesDict
+
+    def validateDeviceConfigUi(self, valuesDict, typeId, devId):
+        if typeId == "gridIntensity":
+            return self._validate_grid(valuesDict)
+        errors = indigo.Dict()
+        net = describe_network(valuesDict.get("distributorId", ""))
+        if net and not net["independent"] and net["provider"] != valuesDict.get("provider"):
+            self.logger.warning(f"Supply number {net['id']} is {net['label']}, which this plugin can't "
+                                "monitor yet. Power cuts from the chosen operator won't cover your home.")
+        if valuesDict.get("houseDevice", "none") not in ("", "none"):
+            if not valuesDict.get("houseState"):
+                errors["houseState"] = "Choose the state that shows mains power."
+            if not str(valuesDict.get("houseOffValue", "")).strip():
+                errors["houseOffValue"] = "Enter the value that means mains is off, e.g. true."
+
+        if valuesDict.get("provider") not in PROVIDERS:
+            errors["provider"] = "Choose a network operator."
+
+        home = normalise_postcode(valuesDict.get("homePostcode", ""))
+        if not POSTCODE_RE.match(home):
+            errors["homePostcode"] = "Enter a full UK postcode, e.g. SW1A 1AA."
+        else:
+            found = self._lookup_postcode(home)
+            if found is None:
+                errors["homePostcode"] = "Couldn't look up that postcode just now. Check your connection and try again."
+            elif found is False:
+                errors["homePostcode"] = "That postcode wasn't found. Check it and try again."
+            else:
+                valuesDict["homeLat"] = str(found["latitude"])
+                valuesDict["homeLng"] = str(found["longitude"])
+                valuesDict["homePostcode"] = pretty_postcode(home)
+                region = found.get("region") or ""
+                if valuesDict.get("provider") == "northernPowergrid" and region not in NPG_REGIONS:
+                    self.logger.warning(
+                        f"{pretty_postcode(home)} is in {region or 'an area'} that Northern Powergrid "
+                        f"may not supply. The monitor will work but may never see incidents.")
+
+        extras, bad = [], []
+        for item in re.split(r"[,;\n]+", valuesDict.get("extraPostcodes", "")):
+            pc = normalise_postcode(item)
+            if not pc:
+                continue
+            if POSTCODE_RE.match(pc):
+                if pc not in extras and pc != home:
+                    extras.append(pc)
+            else:
+                bad.append(item.strip())
+        if bad:
+            errors["extraPostcodes"] = f"Not valid postcode(s): {', '.join(bad)}"
+        else:
+            valuesDict["extraPostcodes"] = ", ".join(pretty_postcode(p) for p in extras)
+
+        try:
+            radius = float(valuesDict.get("radius", "1") or 0)
+            if not 0 <= radius <= 50:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["radius"] = "Enter a distance from 0 to 50."
+
+        if errors:
+            return False, valuesDict, errors
+        valuesDict["address"] = valuesDict["homePostcode"]
+        return True, valuesDict
+
+    def _validate_grid(self, valuesDict):
+        raw = valuesDict.get("postcode", "").strip()
+        if raw:
+            oc = outward_code(raw)
+            if not oc:
+                errors = indigo.Dict()
+                errors["postcode"] = "Enter a UK postcode (e.g. SW1A 1AA) or its first part (e.g. SW1A), or leave blank for national data."
+                return False, valuesDict, errors
+            full = normalise_postcode(raw)
+            valuesDict["postcode"] = pretty_postcode(full) if len(full) > len(oc) else oc
+        valuesDict["address"] = outward_code(raw) or "National"
+        return True, valuesDict
+
+    def closedDeviceConfigUi(self, valuesDict, userCancelled, typeId, devId):
+        if not userCancelled:
+            self.next_poll = 0
+            if devId in self.runtime:
+                try:
+                    dev = indigo.devices[devId]
+                    self._register_house(dev)
+                    self.runtime[devId]["house"] = None    # re-read without firing events
+                    self._house_check(dev, render=False)
+                except KeyError:
+                    pass
+            if devId in self.grid_rt:
+                self.grid_rt[devId]["next"] = 0
+
+    def _lookup_postcode(self, postcode):
+        """postcodes.io lookup. Returns result dict, False if unknown, None on error."""
+        try:
+            resp = self.session.get(POSTCODES_IO + postcode, timeout=15)
+        except Exception as exc:
+            self.logger.debug(f"postcodes.io lookup failed: {exc}")
+            return None
+        if resp.status_code == 404:
+            return False
+        if resp.status_code != 200:
+            self.logger.debug(f"postcodes.io returned HTTP {resp.status_code}")
+            return None
+        try:
+            return resp.json().get("result") or False
+        except ValueError:
+            return None
+
+    # ------------------------------------------------------------------
+    # Polling
+    # ------------------------------------------------------------------
+    def _monitors(self):
+        for dev_id in list(self.runtime):
+            try:
+                dev = indigo.devices[dev_id]
+            except KeyError:
+                continue
+            if dev.enabled and dev.configured:
+                yield dev
+
+    def _poll_all(self):
+        monitors = list(self._monitors())
+        if not monitors:
+            return
+        for pid in {d.pluginProps.get("provider", "") for d in monitors}:
+            if pid in PROVIDERS:
+                self._fetch(PROVIDERS[pid])
+        for dev in monitors:
+            try:
+                self._update_device(dev)
+            except Exception:
+                self.logger.exception(f"{dev.name}: error updating")
+
+    def _fetch(self, provider):
+        feed = self.feeds.setdefault(provider.id, {
+            "incidents": [], "ok": False, "fetched": None, "fails": 0, "error": "", "error_logged": False,
+        })
+        try:
+            incidents = provider.fetch(self.session)
+        except ProviderError as exc:
+            feed["fails"] += 1
+            feed["ok"] = False
+            feed["error"] = str(exc)
+            if feed["fails"] >= FAILS_BEFORE_ERROR and not feed["error_logged"]:
+                self.logger.error(f"{exc} (failed {feed['fails']} times in a row; will keep trying)")
+                feed["error_logged"] = True
+            else:
+                self.logger.debug(f"{exc} (attempt {feed['fails']})")
+            return
+        if feed["error_logged"]:
+            self.logger.info(f"{provider.name} feed is back")
+        feed.update(incidents=incidents, ok=True, fetched=datetime.now(timezone.utc),
+                    fails=0, error="", error_logged=False)
+        self.logger.debug(f"{provider.name}: {len(incidents)} incidents in feed")
+
+    # ------------------------------------------------------------------
+    # Device update
+    # ------------------------------------------------------------------
+    def _watch_for(self, dev):
+        p = dev.pluginProps
+        try:
+            lat, lng = float(p.get("homeLat")), float(p.get("homeLng"))
+        except (TypeError, ValueError):
+            lat = lng = None
+        try:
+            radius = float(p.get("radius", 1) or 0)
+        except (TypeError, ValueError):
+            radius = 0.0
+        if p.get("units", "miles") == "miles":
+            radius *= KM_PER_MILE
+        extras = {normalise_postcode(x) for x in p.get("extraPostcodes", "").split(",") if x.strip()}
+        rt = self.runtime.get(dev.id) or {}
+        home_area = rt.get("area") if self._areas_enabled(dev) else None
+        return Watch(normalise_postcode(p.get("homePostcode", "")), lat, lng, radius, extras,
+                     home_area, self.inc_areas if home_area else {})
+
+    def _distance_for(self, dev, km):
+        if km is None:
+            return 0.0, ""
+        if dev.pluginProps.get("units", "miles") == "miles":
+            val = round(km / KM_PER_MILE, 2)
+            return val, f"{val:.1f} mi"
+        val = round(km, 2)
+        return val, f"{val:.1f} km"
+
+    def _update_device(self, dev):
+        rt = self.runtime.get(dev.id)
+        provider = PROVIDERS.get(dev.pluginProps.get("provider", ""))
+        feed = self.feeds.get(provider.id) if provider else None
+        now = datetime.now(timezone.utc)
+
+        if not feed or not feed["ok"]:
+            # Keep the last known incident states; just flag the feed problem.
+            last = fmt_time(feed["fetched"]) if feed and feed["fetched"] else "never"
+            house = rt.get("house") if rt else None
+            status = f"Feed unavailable (last data {last})"
+            if house:
+                status = "Power off at home (operator feed unreachable)"
+            dev.updateStatesOnServer([
+                {"key": "feedOk", "value": False},
+                {"key": "lastError", "value": feed["error"] if feed else "No data yet"},
+                {"key": "status", "value": status},
+            ] + self._house_states(dev, house, [], provider) + self._history_states(dev))
+            self._set_on(dev, self._house_turns_on(dev, house))
+            return
+
+        self._refresh_areas(dev, rt, feed["incidents"])
+        matches = match_incidents(feed["incidents"], self._watch_for(dev), now)
+        nearby = [m for m in matches if not m.counts and m.state in (OFF, PLANNED_OFF)]
+        matches = [m for m in matches if m.counts]
+        off = [m for m in matches if m.state == OFF]
+        planned_off = [m for m in matches if m.state == PLANNED_OFF]
+        upcoming = [m for m in matches if m.state == PLANNED_UPCOMING]
+        restored = [m for m in matches if m.state == RESTORED]
+        live = off + planned_off + upcoming
+        primary = live[0] if live else None
+
+        include_planned = dev.pluginProps.get("includePlanned", False)
+        house = rt.get("house") if rt else None
+        on = bool(off) or (include_planned and bool(planned_off))
+        if house is not None:
+            # A working house power device is the ground truth for "affecting you":
+            # an operator listing can lag behind restoration, or name a neighbouring
+            # street on a different (e.g. IDNO) network.
+            on = self._house_turns_on(dev, house)
+
+        states = [
+            {"key": "powerCut", "value": bool(off)},
+            {"key": "plannedWork", "value": bool(planned_off)},
+            {"key": "plannedUpcoming", "value": bool(upcoming)},
+            {"key": "incidentCount", "value": len(off) + len(planned_off)},
+            {"key": "otherIncidents", "value": ", ".join(m.incident.reference for m in live[1:])},
+            {"key": "recentlyRestored", "value": ", ".join(m.incident.reference for m in restored)},
+            {"key": "nearbyPowerCut", "value": bool(nearby)},
+            {"key": "nearbyCount", "value": len(nearby)},
+            {"key": "nearbySummary", "value": "; ".join(self._nearby_text(dev, m) for m in nearby)},
+            {"key": "feedOk", "value": True},
+            {"key": "lastError", "value": ""},
+            {"key": "lastUpdate", "value": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+        ]
+        states += self._primary_states(dev, primary, now)
+        status = self._status_text(dev, primary, len(live), nearby)
+        if house is False and (off or planned_off):
+            status = f"Power on ({(off + planned_off)[0].incident.reference} listed for your area)"
+        if house:
+            reported = off + planned_off
+            status = (f"Power off at home ({reported[0].incident.reference} reported"
+                      + (f", back by {fmt_time(reported[0].incident.etr)})" if reported[0].incident.etr else ")")
+                      if reported else "Power off at home (not reported yet)")
+        states.append({"key": "status", "value": status})
+        states += self._house_states(dev, house, off + planned_off, provider)
+        states += self._network_states(dev, rt)
+
+        self._handle_events(dev, rt, off + planned_off, upcoming, now)
+        states += self._history_states(dev)
+        dev.updateStatesOnServer(states)
+        self._set_on(dev, on)
+
+    def _primary_states(self, dev, m, now):
+        if not m:
+            blank = ["reference", "nature", "networkLevel", "cause", "progress", "reason", "matchedBy",
+                     "matchedPostcodes", "startTime", "estimatedRestoration", "restorationWindow"]
+            return ([{"key": k, "value": ""} for k in blank] +
+                    [{"key": "distance", "value": 0.0, "uiValue": ""},
+                     {"key": "customersAffected", "value": 0},
+                     {"key": "minutesToRestoration", "value": 0}])
+        inc = m.incident
+        dist, dist_ui = self._distance_for(dev, m.nearest_km)
+        window = ""
+        if inc.etr_start and inc.etr_end:
+            window = f"{fmt_time(inc.etr_start)} to {fmt_time(inc.etr_end)}"
+        mins = int((inc.etr - now).total_seconds() // 60) if inc.etr else 0
+        by = {"home": "Your postcode", "postcode": "Watched postcode",
+              "substation": "Your substation area", "upstreamHV": "High-voltage fault upstream",
+              "radiusHV": "High-voltage fault within radius", "nearby": "Nearby"}[m.matched_by]
+        return [
+            {"key": "reference", "value": inc.reference},
+            {"key": "nature", "value": inc.nature},
+            {"key": "networkLevel", "value": self._level(inc)},
+            {"key": "cause", "value": inc.cause},
+            {"key": "progress", "value": inc.stage_message},
+            {"key": "reason", "value": inc.reason},
+            {"key": "matchedBy", "value": by},
+            {"key": "matchedPostcodes", "value": ", ".join(pretty_postcode(p) for p in m.matched_postcodes)},
+            {"key": "distance", "value": dist, "uiValue": dist_ui},
+            {"key": "customersAffected", "value": inc.customers},
+            {"key": "startTime", "value": fmt_time(inc.logged)},
+            {"key": "estimatedRestoration", "value": fmt_time(inc.etr)},
+            {"key": "restorationWindow", "value": window},
+            {"key": "minutesToRestoration", "value": max(mins, 0)},
+        ]
+
+    @staticmethod
+    def _level(inc):
+        v = (inc.voltage or "").upper()
+        if "HV" in v:
+            return "High voltage"
+        if v == "LV":
+            return "Low voltage"
+        return v
+
+    def _nearby_text(self, dev, m):
+        _, d = self._distance_for(dev, m.nearest_km)
+        inc = m.incident
+        bits = [inc.reference, d, f"{inc.customers} customers" if inc.customers else ""]
+        if inc.etr:
+            bits.append(f"back by {fmt_time(inc.etr)}")
+        return ", ".join(b for b in bits if b)
+
+    def _status_text(self, dev, m, count, nearby=()):
+        if not m:
+            if nearby:
+                _, d = self._distance_for(dev, nearby[0].nearest_km)
+                return f"No power cuts here ({len(nearby)} nearby, closest {d})"
+            return "No power cuts"
+        inc = m.incident
+        if m.state == PLANNED_UPCOMING:
+            text = f"Planned work from {fmt_time(inc.logged)}" if inc.logged else "Planned work upcoming"
+        else:
+            text = "Planned work" if m.state == PLANNED_OFF else "Power cut"
+            if m.matched_by == "home":
+                text += " at your postcode"
+            elif m.matched_by == "substation":
+                text += " in your substation area"
+            elif m.matched_by == "upstreamHV":
+                text += " on your upstream network"
+            else:
+                _, dist_ui = self._distance_for(dev, m.nearest_km)
+                text += f" {dist_ui} away" if dist_ui else " nearby"
+            if inc.etr:
+                text += f", back by {fmt_time(inc.etr)}"
+        if count > 1:
+            text += f" (+{count - 1} more)"
+        return text
+
+    # ------------------------------------------------------------------
+    # Events
+    # ------------------------------------------------------------------
+    def _handle_events(self, dev, rt, off_matches, upcoming_matches, now=None):
+        if rt is None:
+            return
+        now = now or datetime.now(timezone.utc)
+        house_mode = self._house_config(dev) is not None
+        now_off = {m.incident.reference: m.incident.planned for m in off_matches}
+        now_etr = {m.incident.reference: m.incident.etr for m in off_matches}
+        now_upcoming = {m.incident.reference for m in upcoming_matches}
+        by_ref = {m.incident.reference: m for m in off_matches + upcoming_matches}
+
+        if not rt["baseline"]:
+            rt.update(baseline=True, off=now_off, etr=now_etr, upcoming=now_upcoming)
+            if now_off:
+                self.logger.info(f"{dev.name}: {len(now_off)} incident(s) already in progress")
+            if not house_mode:
+                # pick up cuts already in progress, close any left open from before a restart
+                for e in self._hist(dev):
+                    if e["end"] is None and e["source"] == "operator" and not set(e["refs"]) & set(now_off):
+                        e["end"] = now.isoformat()
+                for ref, planned in now_off.items():
+                    if not planned and not any(ref in e["refs"] for e in self._hist(dev)):
+                        self._hist_start(dev, by_ref[ref].incident.logged or now, "operator", ref)
+                self._save_history()
+            return
+
+        for ref, planned in now_off.items():
+            if ref not in rt["off"]:
+                m = by_ref[ref]
+                kind = "Planned work" if planned else "Power cut"
+                cause = f", {m.incident.cause}" if m.incident.cause else ""
+                etr = f", estimated back by {fmt_time(m.incident.etr)}" if m.incident.etr else ""
+                self.logger.info(f"{dev.name}: {kind} {ref}{cause}{etr}")
+                self._fire("powerCutStarted", dev, planned)
+                if not planned:
+                    if house_mode:
+                        self._hist_add_ref(dev, ref)
+                    else:
+                        self._hist_start(dev, m.incident.logged or now, "operator", ref)
+            elif now_etr.get(ref) != rt["etr"].get(ref) and now_etr.get(ref):
+                self.logger.info(f"{dev.name}: {ref} restoration estimate now {fmt_time(now_etr[ref])}")
+                self._fire("restorationTimeChanged", dev, planned)
+
+        for ref, planned in rt["off"].items():
+            if ref not in now_off:
+                self.logger.info(f"{dev.name}: power restored ({ref})")
+                self._fire("powerRestored", dev, planned)
+                if not planned and not house_mode:
+                    self._hist_end(dev, now, ref)
+
+        for ref in now_upcoming - rt["upcoming"]:
+            when = by_ref[ref].incident.logged
+            self.logger.info(f"{dev.name}: planned work {ref} announced" +
+                             (f" for {fmt_time(when)}" if when else ""))
+            self._fire("plannedWorkAnnounced", dev, True)
+
+        # "planned work starting soon": once per trigger per job
+        for m in upcoming_matches:
+            start = m.incident.logged
+            if not start:
+                continue
+            mins = (start - now).total_seconds() / 60
+            for trigger in list(self.triggers.values()):
+                if trigger.pluginTypeId != "plannedWorkStartingSoon":
+                    continue
+                tp = trigger.pluginProps
+                if tp.get("deviceId", "any") not in ("any", str(dev.id)):
+                    continue
+                try:
+                    lead = float(tp.get("minutes", 60))
+                except (TypeError, ValueError):
+                    lead = 60
+                key = (trigger.id, m.incident.reference)
+                if 0 <= mins <= lead and key not in rt["soon"]:
+                    rt["soon"].add(key)
+                    self.logger.info(f"{dev.name}: planned work {m.incident.reference} starts at {fmt_time(start)}")
+                    indigo.trigger.execute(trigger)
+
+        rt.update(off=now_off, etr=now_etr, upcoming=now_upcoming)
+
+    # ------------------------------------------------------------------
+    # Network model: distributor and substation areas
+    # ------------------------------------------------------------------
+    def _api_key(self):
+        return str(self.pluginPrefs.get("npgApiKey", "") or "").strip()
+
+    def _areas_enabled(self, dev):
+        return (dev.pluginProps.get("provider") == "northernPowergrid"
+                and dev.pluginProps.get("useSubstation", True) and bool(self._api_key()))
+
+    def _log_area_error(self, msg):
+        if msg != self.area_logged:
+            self.area_logged = msg
+            self.logger.warning(f"Substation matching: {msg}")
+
+    def _refresh_areas(self, dev, rt, incidents):
+        if rt is None or not self._areas_enabled(dev):
+            if rt is not None:
+                rt["area"] = None
+            return
+        p = dev.pluginProps
+        try:
+            lat, lng = float(p.get("homeLat")), float(p.get("homeLng"))
+        except (TypeError, ValueError):
+            return
+        key = self._api_key()
+        due = time.time() - rt["area_checked"] > (24 * 3600 if rt["area"] else AREA_RETRY_SECS)
+        if due:
+            rt["area_checked"] = time.time()
+            try:
+                area = self.npg.home_area(lat, lng, key)
+                if area != rt["area"]:
+                    where = (f"{area['substation']} substation" + (f", fed from {area['upstream']}" if area["upstream"] else "")
+                             ) if area else "outside Northern Powergrid's mapped substation areas"
+                    self.logger.info(f"{dev.name}: home is in {where}")
+                rt["area"] = area
+                self.area_logged = ""
+            except NetworkDataError as exc:
+                self._log_area_error(str(exc))
+                return
+        if not rt["area"]:
+            return
+        live = {i.reference for i in incidents}
+        for ref in [r for r in self.inc_areas if r not in live]:
+            del self.inc_areas[ref]
+        lookups = 0
+        for inc in incidents:
+            if inc.reference in self.inc_areas or lookups >= AREA_LOOKUPS_PER_POLL:
+                continue
+            pts = [pt for pt in inc.points if pt.lat is not None and pt.lng is not None]
+            if not pts:
+                self.inc_areas[inc.reference] = None
+                continue
+            pt = min(pts, key=lambda q: haversine_km(lat, lng, q.lat, q.lng))
+            if haversine_km(lat, lng, pt.lat, pt.lng) > AREA_LOOKUP_KM:
+                continue          # too far to matter; not cached, so it's rechecked if needed
+            lookups += 1
+            try:
+                self.inc_areas[inc.reference] = self.npg.area_at(pt.lat, pt.lng, key)
+            except NetworkDataError as exc:
+                self._log_area_error(str(exc))
+                return
+
+    def _network_states(self, dev, rt):
+        net = describe_network(dev.pluginProps.get("distributorId", ""))
+        area = (rt or {}).get("area") if self._areas_enabled(dev) else None
+        return [{"key": "networkOperator", "value": net["label"] if net else ""},
+                {"key": "networkType", "value": net["type"] if net else ""},
+                {"key": "emergencyNumber", "value": net["emergency"] if net else "105"},
+                {"key": "substation", "value": area["substation"] if area else ""},
+                {"key": "upstreamSite", "value": area["upstream"] if area else ""}]
+
+    def distributorList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        return network_menu_items()
+
+    # ------------------------------------------------------------------
+    # House mains detection
+    # ------------------------------------------------------------------
+    def _house_config(self, dev):
+        p = dev.pluginProps
+        hid = p.get("houseDevice", "none")
+        if hid in ("", "none", None):
+            return None
+        try:
+            return int(hid), p.get("houseState", ""), str(p.get("houseOffValue", "")).strip().lower()
+        except (TypeError, ValueError):
+            return None
+
+    def _register_house(self, dev):
+        for ids in self.house_watch.values():
+            ids.discard(dev.id)
+        cfg = self._house_config(dev)
+        if cfg:
+            self.house_watch.setdefault(cfg[0], set()).add(dev.id)
+
+    def _house_off(self, dev):
+        """True if the chosen device says mains is off, False if on, None if unknown."""
+        cfg = self._house_config(dev)
+        if not cfg:
+            return None
+        hid, state, off_value = cfg
+        try:
+            value = indigo.devices[hid].states.get(state)
+        except KeyError:
+            return None
+        if value is None:
+            return None
+        return str(value).strip().lower() == off_value
+
+    def _house_turns_on(self, dev, house):
+        return bool(house) and dev.pluginProps.get("houseOffTurnsOn", True)
+
+    def deviceUpdated(self, origDev, newDev):
+        super().deviceUpdated(origDev, newDev)
+        for mid in list(self.house_watch.get(newDev.id, ())):
+            try:
+                self._house_check(indigo.devices[mid])
+            except KeyError:
+                continue
+
+    def _house_check(self, dev, render=True):
+        rt = self.runtime.get(dev.id)
+        if rt is None:
+            return
+        off = self._house_off(dev)
+        was = rt["house"]
+        rt["house"] = off
+        if off == was:
+            return
+        now = datetime.now(timezone.utc)
+        if was is not None and off is not None:      # a real transition, not start-up
+            if off:
+                self.logger.warning(f"{dev.name}: house power lost")
+                self._fire_simple("housePowerLost", dev)
+                self._hist_start(dev, now, "house")
+                self.next_poll = 0                     # see if the operator knows yet
+            else:
+                open_e = next((e for e in self._hist(dev) if e["end"] is None and e["source"] == "house"), None)
+                dur = ""
+                if open_e:
+                    dur = " after " + self._duration((now - datetime.fromisoformat(open_e["start"])).total_seconds())
+                self.logger.info(f"{dev.name}: house power restored{dur}")
+                self._fire_simple("housePowerRestored", dev)
+                self._hist_end(dev, now)
+            self._save_history()
+        elif was is None and off:
+            # already off when the plugin started: record it if not already open
+            if not any(e["end"] is None and e["source"] == "house" for e in self._hist(dev)):
+                self._hist_start(dev, now, "house")
+                self._save_history()
+        if render and dev.id in self.runtime:
+            try:
+                self._update_device(indigo.devices[dev.id])
+            except Exception:
+                self.logger.exception(f"{dev.name}: error updating")
+
+    def _house_states(self, dev, house, reported, provider):
+        if self._house_config(dev) is None:
+            return [{"key": "housePower", "value": "not set"}, {"key": "diagnosis", "value": ""}]
+        pname = provider.name if provider else "The network operator"
+        idno = dev.pluginProps.get("idnoContact", "").strip()
+        net = describe_network(dev.pluginProps.get("distributorId", ""))
+        if not idno and net and net["independent"]:
+            idno = f"{net['name']} on {net['emergency']}"
+        if house is None:
+            text = "House power unknown (check the chosen device and state)"
+        elif house:
+            if reported:
+                inc = reported[0].incident
+                text = f"Power off at home. {pname} reports {inc.reference}"
+                text += f", estimated back by {fmt_time(inc.etr)}." if inc.etr else "."
+            else:
+                text = (f"Power off at home, but {pname} hasn't reported a fault here yet. "
+                        "Check your consumer unit")
+                text += f"; if it's not tripped, contact {idno}." if idno else "; if it's not tripped, call 105."
+        else:
+            text = (f"Power on. {pname} reports a power cut in your area that isn't affecting you."
+                    if reported else "Power on.")
+        return [{"key": "housePower", "value": "unknown" if house is None else "off" if house else "on"},
+                {"key": "diagnosis", "value": text}]
+
+    def _set_on(self, dev, on):
+        dev.updateStateOnServer("onOffState", on, uiValue="power cut" if on else "clear")
+        dev.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped if on
+                                     else indigo.kStateImageSel.SensorOff)
+
+    def _fire_simple(self, event_id, dev):
+        for trigger in list(self.triggers.values()):
+            if trigger.pluginTypeId == event_id and \
+                    trigger.pluginProps.get("deviceId", "any") in ("any", str(dev.id)):
+                indigo.trigger.execute(trigger)
+
+    # ------------------------------------------------------------------
+    # Power cut history (stored in plugin prefs)
+    # ------------------------------------------------------------------
+    def _hist(self, dev):
+        return self.history.setdefault(str(dev.id), [])
+
+    def _hist_start(self, dev, start, source, ref=None):
+        self._hist(dev).append({"start": start.isoformat(), "end": None, "source": source,
+                                "refs": [ref] if ref else []})
+        self._save_history()
+
+    def _hist_add_ref(self, dev, ref):
+        for e in reversed(self._hist(dev)):
+            if e["end"] is None and ref not in e["refs"]:
+                e["refs"].append(ref)
+                self._save_history()
+                return
+
+    def _hist_end(self, dev, end, ref=None):
+        for e in reversed(self._hist(dev)):
+            if e["end"] is None and (ref is None or ref in e["refs"]):
+                e["end"] = end.isoformat()
+                self._save_history()
+                return
+
+    def _save_history(self):
+        cutoff = datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)
+        for key, entries in list(self.history.items()):
+            self.history[key] = [e for e in entries
+                                 if e["end"] is None or datetime.fromisoformat(e["end"]) > cutoff][-200:]
+        self.pluginPrefs["history"] = json.dumps(self.history)
+        try:
+            self.savePluginPrefs()
+        except Exception:
+            pass   # older Indigo: prefs are saved at shutdown
+
+    @staticmethod
+    def _duration(secs):
+        mins = int(secs // 60)
+        if mins < 60:
+            return f"{mins}m"
+        h, m = divmod(mins, 60)
+        if h < 48:
+            return f"{h}h {m:02d}m"
+        return f"{h // 24}d {h % 24}h"
+
+    def _history_states(self, dev):
+        now = datetime.now(timezone.utc)
+        year_ago = now - timedelta(days=365)
+        entries = [e for e in self._hist(dev) if datetime.fromisoformat(e["start"]) > year_ago]
+        if not entries:
+            return [{"key": "lastPowerCut", "value": "None recorded"},
+                    {"key": "lastPowerCutDuration", "value": ""},
+                    {"key": "lastPowerCutMinutes", "value": 0},
+                    {"key": "lastPowerCutReference", "value": ""},
+                    {"key": "powerCutsLast12Months", "value": 0}]
+        last = max(entries, key=lambda e: e["start"])
+        start = datetime.fromisoformat(last["start"])
+        end = datetime.fromisoformat(last["end"]) if last["end"] else None
+        secs = ((end or now) - start).total_seconds()
+        return [{"key": "lastPowerCut", "value": self._when(start)},
+                {"key": "lastPowerCutDuration",
+                 "value": self._duration(secs) + ("" if end else " so far")},
+                {"key": "lastPowerCutMinutes", "value": int(secs // 60)},
+                {"key": "lastPowerCutReference", "value": ", ".join(last["refs"])},
+                {"key": "powerCutsLast12Months", "value": len(entries)}]
+
+    def _fire(self, event_id, dev, planned):
+        for trigger in list(self.triggers.values()):
+            if trigger.pluginTypeId != event_id:
+                continue
+            p = trigger.pluginProps
+            if p.get("deviceId", "any") not in ("any", str(dev.id)):
+                continue
+            if planned and event_id in ("powerCutStarted", "powerRestored") and not p.get("includePlanned", False):
+                continue
+            indigo.trigger.execute(trigger)
+
+
+    # ------------------------------------------------------------------
+    # Grid Intensity Monitor
+    # ------------------------------------------------------------------
+    def _source(self, dev, rt, name, fn):
+        """Run one data source; log its first failure and its recovery only."""
+        try:
+            result = fn()
+        except GridDataError as exc:
+            if name not in rt["failing"]:
+                rt["failing"].add(name)
+                self.logger.warning(f"{dev.name}: {name} unavailable ({exc}); keeping last values")
+            else:
+                self.logger.debug(f"{dev.name}: {name} still unavailable: {exc}")
+            return None
+        if name in rt["failing"]:
+            rt["failing"].discard(name)
+            self.logger.info(f"{dev.name}: {name} is back")
+        return result
+
+    def _update_grid(self, dev, rt):
+        p = dev.pluginProps
+        raw = p.get("postcode", "").strip()
+        oc = outward_code(raw)
+        states = []
+        now = datetime.now(timezone.utc)
+
+        strict = bool(oc) and rt.get("regional_ok") == oc
+        cur = self._source(dev, rt, "carbon intensity", lambda: self.grid.current(oc, fallback=not strict))
+        if cur and cur["regional"]:
+            rt["regional_ok"] = oc
+        if cur:
+            if oc and not cur["regional"]:
+                if rt["warned"] != oc:
+                    self.logger.warning(f"{dev.name}: regional data for {oc} unavailable, using national")
+                    rt["warned"] = oc
+            else:
+                rt["warned"] = ""
+            if cur["intensity"] is not None:
+                states.append({"key": "currentIntensity", "value": round(cur["intensity"]),
+                               "uiValue": f"{cur['intensity']:.0f} gCO2/kWh"})
+            states += [{"key": "currentIntensityIndex", "value": cur["index"] or "unknown"},
+                       {"key": "currentRegion", "value": cur["region"]}]
+
+            if p.get("enableGeneration", True) and cur["mix"]:
+                perc = {}
+                for f in cur["mix"]:
+                    fuel = str(f.get("fuel", "")).lower()
+                    try:
+                        perc[fuel] = float(f.get("perc", 0))
+                    except (TypeError, ValueError):
+                        continue
+                for fuel, key in GRID_FUELS.items():
+                    if fuel in perc:
+                        states.append({"key": key, "value": round(perc[fuel], 1)})
+                renew = sum(perc.get(f, 0) for f in ("solar", "wind", "hydro"))
+                fossil = sum(perc.get(f, 0) for f in ("gas", "coal"))
+                states += [{"key": "currentRenewables", "value": round(renew, 1)},
+                           {"key": "currentFossil", "value": round(fossil, 1)}]
+
+        if p.get("enableForecast", True):
+            fc = self._source(dev, rt, "forecast", lambda: self.grid.forecast(oc, fallback=not strict))
+            if fc:
+                upcoming = [x for x in fc if x["from"] > now]
+                low = next((x for x in upcoming if x["forecast"] < LOW_INTENSITY), None)
+                day = [x["forecast"] for x in fc if x["from"] <= now + timedelta(hours=24)]
+                compact = [{"time": x["from"].astimezone().strftime("%Y-%m-%d %H:%M"),
+                            "intensity": int(x["forecast"]), "index": x["index"]} for x in fc]
+                states += [
+                    {"key": "forecastNextLowIntensity",
+                     "value": low["from"].astimezone().strftime("%Y-%m-%d %H:%M") if low else "None in next 48h"},
+                    {"key": "forecastData", "value": json.dumps(compact, separators=(",", ":"))},
+                ]
+                if day:
+                    states.append({"key": "today24hAvgIntensity", "value": round(sum(day) / len(day), 1)})
+                states += self._trend_states(cur, upcoming)
+                states += self._window_states(dev, fc, now)
+
+        elexon = p.get("enableElexon", True)
+        if elexon:
+            pr = self._source(dev, rt, "Elexon system price", self.grid.prices)
+            if pr:
+                states += [{"key": "currentPrice", "value": round(pr["price"], 2),
+                            "uiValue": f"£{pr['price']:.2f}/MWh"},
+                           {"key": "today24hAvgPrice", "value": round(pr["avg_price"], 2)}]
+            dm = self._source(dev, rt, "Elexon demand", self.grid.demand)
+            if dm:
+                states += [{"key": "currentDemand", "value": round(dm["demand"], 2)},
+                           {"key": "today24hAvgDemand", "value": round(dm["avg_demand"], 2)}]
+            fi = self._source(dev, rt, "Elexon generation", self.grid.fuelinst)
+            if fi:
+                states += [{"key": "currentGeneration", "value": round(fi["generation"], 2)},
+                           {"key": "currentTransfers", "value": round(fi["transfers"], 2)},
+                           {"key": "currentPumpedStorage", "value": round(fi["pumped"], 2)}]
+                states += [{"key": GRID_COUNTRIES[c], "value": round(v, 2)}
+                           for c, v in fi["countries"].items() if c in GRID_COUNTRIES]
+            mk = self._source(dev, rt, "Elexon market price", self.grid.market_price)
+            if mk:
+                states.append({"key": "marketPrice", "value": round(mk["price"], 2),
+                               "uiValue": f"£{mk['price']:.2f}/MWh"})
+            # currentBatteryStorage: no public feed found yet; state kept, left unchanged
+
+        if p.get("enableWarnings", True):
+            notices = self._source(dev, rt, "grid warnings", self.grid.warnings)
+            if notices is not None:
+                states += self._warning_states(dev, rt, notices, now)
+
+        states += [{"key": "elexonEnabled", "value": bool(elexon)},
+                   {"key": "lastUpdate", "value": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}]
+        dev.updateStatesOnServer(states)
+        self._grid_triggers(dev, rt, {s["key"]: s["value"] for s in states})
+
+    def _grid_triggers(self, dev, rt, new):
+        """Edge-triggered: each event fires once when its condition becomes true."""
+        prev = rt["prev"]
+        cur = {
+            "intensity": new.get("currentIntensity", prev.get("intensity")),
+            "index": new.get("currentIntensityIndex", prev.get("index")),
+            "price": new.get("currentPrice", prev.get("price")),
+            "market": new.get("marketPrice", prev.get("market")),
+            "renewables": new.get("currentRenewables", prev.get("renewables")),
+            "windowNow": new.get("bestWindowNow", prev.get("windowNow")),
+            "warningActive": new.get("gridWarningActive", prev.get("warningActive")),
+        }
+        rt["prev"] = cur
+        if not prev:
+            rt["_issued_this_update"] = False
+            return   # first reading after start: baseline only
+
+        def crossed_below(key, th):
+            return prev.get(key) is not None and cur[key] is not None and prev[key] >= th > cur[key]
+
+        def crossed_above(key, th):
+            return prev.get(key) is not None and cur[key] is not None and prev[key] <= th < cur[key]
+
+        for trigger in list(self.triggers.values()):
+            tp = trigger.pluginProps
+            if str(tp.get("deviceId", "")) != str(dev.id):
+                continue
+            kind = trigger.pluginTypeId
+            try:
+                th = float(tp.get("threshold", 0))
+            except (TypeError, ValueError):
+                th = 0.0
+            fire = False
+            if kind == "intensityBelowThreshold":
+                fire = crossed_below("intensity", th)
+            elif kind == "intensityAboveThreshold":
+                fire = crossed_above("intensity", th)
+            elif kind == "priceBelowThreshold":
+                fire = crossed_below("market" if tp.get("priceSource") == "market" else "price", th)
+            elif kind == "bestWindowStarted":
+                fire = bool(cur["windowNow"]) and not prev.get("windowNow")
+            elif kind == "gridWarningStarted":
+                fire = bool(cur["warningActive"]) and not prev.get("warningActive")
+            elif kind == "gridWarningIssued":
+                fire = bool(rt.get("_issued_this_update"))
+            elif kind == "renewablesAboveThreshold":
+                fire = crossed_above("renewables", th)
+            elif kind == "intensityIndexChanged":
+                target = tp.get("targetIndex", "any")
+                fire = (prev.get("index") and cur["index"] != prev["index"]
+                        and target in ("any", cur["index"]))
+            if fire:
+                self.logger.debug(f"{dev.name}: firing {trigger.name}")
+                indigo.trigger.execute(trigger)
+        rt["_issued_this_update"] = False
+
+    @staticmethod
+    def _when(dt):
+        """'14:30' today, 'Tomorrow 14:30', else 'Mon 15 Dec 14:30' (local)."""
+        if not dt:
+            return ""
+        local = dt.astimezone()
+        today = datetime.now().date()
+        if local.date() == today:
+            return local.strftime("%H:%M")
+        if local.date() == today + timedelta(days=1):
+            return "Tomorrow " + local.strftime("%H:%M")
+        return local.strftime("%a %d %b %H:%M")
+
+    @staticmethod
+    def _trend_states(cur, upcoming):
+        if not upcoming:
+            return []
+        nxt = upcoming[0]["forecast"]
+        trend = ""
+        if cur and cur.get("intensity") is not None:
+            diff = nxt - cur["intensity"]
+            # ignore jitter: 5 g or 5%, whichever is larger
+            band = max(5.0, abs(cur["intensity"]) * 0.05)
+            trend = "rising" if diff > band else "falling" if diff < -band else "steady"
+        return [{"key": "forecastNextIntensity", "value": round(nxt)},
+                {"key": "intensityTrend", "value": trend}]
+
+    def _window_settings(self, props):
+        try:
+            hours = min(24.0, max(0.5, float(props.get("bestWindowHours", 3) or 3)))
+        except (TypeError, ValueError):
+            hours = 3.0
+        try:
+            within = min(48.0, max(hours, float(props.get("bestWindowWithin", 24) or 24)))
+        except (TypeError, ValueError):
+            within = 24.0
+        return hours, within
+
+    def _window_states(self, dev, fc, now):
+        hours, within = self._window_settings(dev.pluginProps)
+        best = best_window(fc, hours, within, now)
+        horizon = max((p["to"] for p in fc), default=None)
+        reach = f" (forecast reaches {self._when(horizon)})" if horizon and horizon < now + timedelta(hours=within) else ""
+        if not best:
+            return [{"key": "bestWindowStart", "value": ""}, {"key": "bestWindowEnd", "value": ""},
+                    {"key": "bestWindowAverage", "value": 0}, {"key": "bestWindowNow", "value": False},
+                    {"key": "bestWindowStartsIn", "value": 0, "uiValue": ""},
+                    {"key": "bestWindowSummary", "value": f"Not enough forecast for {hours:g}h{reach}"}]
+        mins = int((best["start"] - now).total_seconds() // 60)
+        inside = best["start"] <= now < best["end"]
+        summary = (f"Cleanest {hours:g}h: {self._when(best['start'])} to {self._when(best['end'])}, "
+                   f"avg {best['average']:.0f} g{reach}")
+        return [{"key": "bestWindowStart", "value": self._when(best["start"])},
+                {"key": "bestWindowEnd", "value": self._when(best["end"])},
+                {"key": "bestWindowAverage", "value": round(best["average"], 1)},
+                {"key": "bestWindowNow", "value": inside},
+                {"key": "bestWindowStartsIn", "value": max(mins, 0),
+                 "uiValue": "now" if inside else f"{max(mins, 0)} min"},
+                {"key": "bestWindowSummary", "value": summary}]
+
+    def _warning_states(self, dev, rt, notices, now):
+        keys = {(n["start"], n["end"]) for n in notices}
+        if rt["notices"] is not None:
+            for n in notices:
+                if (n["start"], n["end"]) not in rt["notices"]:
+                    rt["_issued_this_update"] = True
+                    sf = f", shortfall {n['shortfall']} MW" if n["shortfall"] else ""
+                    self.logger.info(f"{dev.name}: NESO {n['type']} for {self._when(n['start'])} "
+                                     f"to {self._when(n['end'])}{sf}")
+        rt["notices"] = keys
+        active = [n for n in notices if n["start"] <= now < n["end"]]
+        upcoming = [n for n in notices if n["start"] > now]
+        n = (active or upcoming or [None])[0]
+        if not n:
+            summary = "None"
+        else:
+            sf = f", shortfall {n['shortfall']} MW" if n["shortfall"] else ""
+            prefix = "In force" if active else "Upcoming"
+            summary = f"{prefix}: {n['type']} {self._when(n['start'])} to {self._when(n['end'])}{sf}"
+            if len(notices) > 1:
+                summary += f" (+{len(notices) - 1} more)"
+        return [{"key": "gridWarningActive", "value": bool(active)},
+                {"key": "gridWarningUpcoming", "value": bool(upcoming)},
+                {"key": "gridWarningType", "value": n["type"] if n else ""},
+                {"key": "gridWarningStart", "value": self._when(n["start"]) if n else ""},
+                {"key": "gridWarningEnd", "value": self._when(n["end"]) if n else ""},
+                {"key": "gridWarningShortfall", "value": (n["shortfall"] or 0) if n else 0},
+                {"key": "gridWarningSummary", "value": summary}]
+
+    def findCleanestTime(self, action, dev=None):
+        """Work out the cleanest window and write it to a variable as JSON."""
+        try:
+            dev = indigo.devices[int(action.props.get("deviceId", 0))]
+            var_id = int(action.props.get("variableId", 0))
+        except (KeyError, TypeError, ValueError):
+            self.logger.error("Find Cleanest Time: check the device and variable settings")
+            return
+        hours, within = self._window_settings({"bestWindowHours": action.props.get("hours", 3),
+                                               "bestWindowWithin": action.props.get("within", 24)})
+        try:
+            fc = self.grid.forecast(outward_code(dev.pluginProps.get("postcode", "")))
+        except GridDataError as exc:
+            self.logger.error(f"Find Cleanest Time: forecast unavailable ({exc})")
+            return
+        best = best_window(fc, hours, within)
+        if best:
+            value = json.dumps({"start": best["start"].astimezone().strftime("%Y-%m-%d %H:%M"),
+                                "end": best["end"].astimezone().strftime("%Y-%m-%d %H:%M"),
+                                "average": round(best["average"], 1), "hours": hours})
+            self.logger.info(f"Cleanest {hours:g}h within {within:g}h: {self._when(best['start'])} to "
+                             f"{self._when(best['end'])}, average {best['average']:.0f} gCO2/kWh")
+        else:
+            value = ""
+            self.logger.info(f"Find Cleanest Time: the forecast doesn't cover {hours:g} hours yet")
+        if var_id:
+            indigo.variable.updateValue(var_id, value=value)
+
+    def forceUpdate(self, action, dev=None):
+        try:
+            dev_id = int(action.props.get("deviceId", 0))
+        except (TypeError, ValueError):
+            dev_id = 0
+        if dev_id in self.grid_rt:
+            self.grid_rt[dev_id]["next"] = 0
+        else:
+            self.logger.error("Force Update: choose a Grid Intensity Monitor device")
+
+    def getForecast(self, action, dev=None):
+        """Write the next N hours of forecast to a variable (same format as Grid Intensity)."""
+        try:
+            dev = indigo.devices[int(action.props.get("deviceId", 0))]
+            hours = int(action.props.get("hoursAhead", 24))
+            var_id = int(action.props.get("variableId", 0))
+        except (KeyError, TypeError, ValueError):
+            self.logger.error("Get Forecast Data: check the device, hours and variable settings")
+            return
+        try:
+            fc = self.grid.forecast(outward_code(dev.pluginProps.get("postcode", "")))
+        except GridDataError as exc:
+            self.logger.error(f"Get Forecast Data: forecast unavailable ({exc})")
+            return
+        now = datetime.now(timezone.utc)
+        end = now + timedelta(hours=hours)
+        rows = [{"time": x["from"].astimezone().strftime("%Y-%m-%d %H:%M"),
+                 "intensity": str(int(x["forecast"]))} for x in fc if now <= x["from"] <= end]
+        if var_id:
+            indigo.variable.updateValue(var_id, value=str(rows))
+            self.logger.info(f"Stored {len(rows)} forecast periods in variable {indigo.variables[var_id].name}")
+
+    # ------------------------------------------------------------------
+    # Actions and menus
+    # ------------------------------------------------------------------
+    def actionRefreshNow(self, action, dev=None):
+        self.next_poll = 0
+
+    def actionControlUniversal(self, action, dev):
+        if action.deviceAction == indigo.kUniversalAction.RequestStatus:
+            if dev.id in self.grid_rt:
+                self.grid_rt[dev.id]["next"] = 0
+            else:
+                self.next_poll = 0
+
+    def menuRefreshAll(self):
+        self.logger.info("Updating all devices now")
+        self.next_poll = 0
+        for rt in self.grid_rt.values():
+            rt["next"] = 0
+
+    def menuToggleDebug(self):
+        self.debug = not self.debug
+        self.pluginPrefs["showDebugInfo"] = self.debug
+        self.logger.info(f"Debug logging {'enabled' if self.debug else 'disabled'}")
+
+    def menuLogNearby(self):
+        now = datetime.now(timezone.utc)
+        monitors = list(self._monitors())
+        if not monitors:
+            self.logger.info("No power cut monitors set up yet")
+            return
+        for dev in monitors:
+            feed = self.feeds.get(dev.pluginProps.get("provider", ""))
+            if not feed or not feed["ok"]:
+                self.logger.info(f"{dev.name}: no feed data yet")
+                continue
+            matches = match_incidents(feed["incidents"], self._watch_for(dev), now)
+            if not matches:
+                self.logger.info(f"{dev.name}: nothing in the feed near {dev.pluginProps.get('homePostcode')}")
+                continue
+            self.logger.info(f"{dev.name}: {len(matches)} incident(s) in range")
+            for m in matches:
+                _, d = self._distance_for(dev, m.nearest_km)
+                inc = m.incident
+                self.logger.info(f"   {inc.reference}  {m.state}  {'counts' if m.counts else 'nearby only'}  "
+                                 f"{inc.nature} ({self._level(inc) or 'level unknown'})  {d}  "
+                                 f"{inc.customers} customers  ETR {fmt_time(inc.etr) or 'n/a'}  - {inc.stage_message}")

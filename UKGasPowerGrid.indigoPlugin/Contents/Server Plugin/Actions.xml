@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<Actions>
+	<Action id="forceUpdate">
+		<Name>Force Update (Grid Intensity)</Name>
+		<CallbackMethod>forceUpdate</CallbackMethod>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+		</ConfigUI>
+	</Action>
+	<Action id="getForecast">
+		<Name>Get Forecast Data</Name>
+		<CallbackMethod>getForecast</CallbackMethod>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="hoursAhead" type="textfield" defaultValue="24">
+				<Label>Hours Ahead:</Label>
+			</Field>
+			<Field id="variableId" type="menu">
+				<Label>Store in Variable:</Label>
+				<List class="indigo.variables"/>
+			</Field>
+		</ConfigUI>
+	</Action>
+	<Action id="findCleanestTime">
+		<Name>Find Cleanest Time</Name>
+		<CallbackMethod>findCleanestTime</CallbackMethod>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="hours" type="textfield" defaultValue="3">
+				<Label>Length (hours):</Label>
+			</Field>
+			<Field id="within" type="textfield" defaultValue="24">
+				<Label>Within the next (hours):</Label>
+			</Field>
+			<Field id="variableId" type="menu">
+				<Label>Store in Variable:</Label>
+				<List class="indigo.variables"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Writes JSON with start, end and average, or blank if the forecast is too short. Useful in scripts for one-off jobs like a 2-hour wash.</Label>
+			</Field>
+		</ConfigUI>
+	</Action>
+	<Action id="refreshNow">
+		<Name>Check for Power Cuts Now</Name>
+		<CallbackMethod>actionRefreshNow</CallbackMethod>
+	</Action>
+</Actions>

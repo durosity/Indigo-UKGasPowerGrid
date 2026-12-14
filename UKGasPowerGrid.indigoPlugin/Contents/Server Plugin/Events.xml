@@ -1,0 +1,207 @@
+<?xml version="1.0"?>
+<Events>
+	<Event id="intensityBelowThreshold">
+		<Name>Intensity Below Threshold</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="threshold" type="textfield" defaultValue="100">
+				<Label>Threshold (gCO2/kWh):</Label>
+			</Field>
+			<Field id="crossNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once when intensity drops below the threshold.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="intensityAboveThreshold">
+		<Name>Intensity Above Threshold</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="threshold" type="textfield" defaultValue="200">
+				<Label>Threshold (gCO2/kWh):</Label>
+			</Field>
+			<Field id="crossNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once when intensity rises above the threshold.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="intensityIndexChanged">
+		<Name>Intensity Index Changed</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="targetIndex" type="menu" defaultValue="any">
+				<Label>To Index:</Label>
+				<List>
+					<Option value="any">Any Change</Option>
+					<Option value="very low">Very Low</Option>
+					<Option value="low">Low</Option>
+					<Option value="moderate">Moderate</Option>
+					<Option value="high">High</Option>
+					<Option value="very high">Very High</Option>
+				</List>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="priceBelowThreshold">
+		<Name>Price Below Threshold</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="threshold" type="textfield" defaultValue="50">
+				<Label>Threshold (£/MWh):</Label>
+			</Field>
+			<Field id="priceSource" type="menu" defaultValue="system">
+				<Label>Price:</Label>
+				<List>
+					<Option value="system">System price (currentPrice)</Option>
+					<Option value="market">Wholesale market price (marketPrice)</Option>
+				</List>
+			</Field>
+			<Field id="crossNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once when the system price drops below the threshold.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="renewablesAboveThreshold">
+		<Name>Renewables Above Threshold</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="threshold" type="textfield" defaultValue="50">
+				<Label>Threshold (%):</Label>
+			</Field>
+			<Field id="crossNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once when renewables rise above the threshold.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="bestWindowStarted">
+		<Name>Cleanest Window Started</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires when the cleanest window set in the device (e.g. best 3 hours) begins. The window is recalculated as the forecast updates.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="gridWarningIssued">
+		<Name>Grid Warning Issued</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires when NESO issues a new Electricity Margin Notice or other supply shortage warning.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="gridWarningStarted">
+		<Name>Grid Warning Period Started</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu">
+				<Label>Device:</Label>
+				<List class="self" filter="" method="getDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires when a supply shortage warning period comes into force, e.g. to cut non-essential use.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="powerCutStarted">
+		<Name>Power Cut Started Nearby</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="includePlanned" type="checkbox" defaultValue="false">
+				<Label>Include planned work:</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="powerRestored">
+		<Name>Power Restored</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="includePlanned" type="checkbox" defaultValue="false">
+				<Label>Include planned work:</Label>
+			</Field>
+			<Field id="restoredNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires for each incident that was off and is now back on (or has left the feed).</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="restorationTimeChanged">
+		<Name>Estimated Restoration Time Changed</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="plannedWorkAnnounced">
+		<Name>Planned Work Announced</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="housePowerLost">
+		<Name>House Power Lost</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Needs a house power device set in the monitor's settings. Fires the moment it reports mains off.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="housePowerRestored">
+		<Name>House Power Restored</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="plannedWorkStartingSoon">
+		<Name>Planned Work Starting Soon</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="minutes" type="textfield" defaultValue="60">
+				<Label>Minutes before start:</Label>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once per planned job affecting you, e.g. to charge devices or save work before the power goes off.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+</Events>

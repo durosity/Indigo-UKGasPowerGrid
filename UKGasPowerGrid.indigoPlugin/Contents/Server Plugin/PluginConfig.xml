@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<PluginConfig>
+	<Field id="pollMinutes" type="textfield" defaultValue="5">
+		<Label>Check for power cuts every (minutes):</Label>
+	</Field>
+	<Field id="pollNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>2 to 60. Northern Powergrid refreshes its feed about every 5 minutes. All Power Cut Monitors share one download per check. Grid Intensity Monitors have their own update frequency in each device's settings.</Label>
+	</Field>
+	<Field id="npgApiKey" type="textfield" defaultValue="" secure="true">
+		<Label>Northern Powergrid API key:</Label>
+	</Field>
+	<Field id="npgKeyNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>Optional. Enables substation-area matching on Power Cut Monitors. Get one free: sign in at northernpowergrid.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key ("Browse all datasets" is enough).</Label>
+	</Field>
+	<Field id="sep1" type="separator"/>
+	<Field id="sourceNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>Data: Carbon Intensity API (NESO), Elexon Insights (BMRS), Northern Powergrid Open Data and postcodes.io. UK Gas &amp; Power Grid is independent and not affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.</Label>
+	</Field>
+	<Field id="sep2" type="separator"/>
+	<Field id="showDebugInfo" type="checkbox" defaultValue="false">
+		<Label>Enable debug logging:</Label>
+	</Field>
+</PluginConfig>

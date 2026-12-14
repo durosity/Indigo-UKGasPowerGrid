@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<MenuItems>
+	<MenuItem id="refreshAll">
+		<Name>Update All Devices Now</Name>
+		<CallbackMethod>menuRefreshAll</CallbackMethod>
+	</MenuItem>
+	<MenuItem id="logNearby">
+		<Name>Log Power Cuts Near Each Monitor</Name>
+		<CallbackMethod>menuLogNearby</CallbackMethod>
+	</MenuItem>
+	<MenuItem id="toggleDebug">
+		<Name>Toggle Debug Logging</Name>
+		<CallbackMethod>menuToggleDebug</CallbackMethod>
+	</MenuItem>
+</MenuItems>

@@ -1,0 +1,602 @@
+<?xml version="1.0"?>
+<Devices>
+	<Device type="custom" id="gridIntensity">
+		<Name>Grid Intensity Monitor</Name>
+		<ConfigUI>
+			<Field id="postcode" type="textfield" defaultValue="">
+				<Label>Postcode:</Label>
+				<Description>Full postcode or just the first part (e.g. SW1A 1AA or SW1A). Leave blank for national data</Description>
+			</Field>
+			<Field id="updateFrequency" type="menu" defaultValue="900">
+				<Label>Update Frequency:</Label>
+				<List>
+					<Option value="300">5 minutes</Option>
+					<Option value="600">10 minutes</Option>
+					<Option value="900">15 minutes</Option>
+					<Option value="1800">30 minutes</Option>
+					<Option value="3600">60 minutes</Option>
+				</List>
+			</Field>
+			<Field id="enableForecast" type="checkbox" defaultValue="true">
+				<Label>Enable Forecast Data:</Label>
+				<Description>Fetch and store forecast data for next 48 hours</Description>
+			</Field>
+			<Field id="enableGeneration" type="checkbox" defaultValue="true">
+				<Label>Enable Generation Mix:</Label>
+				<Description>Fetch current fuel generation breakdown</Description>
+			</Field>
+			<Field id="enableElexon" type="checkbox" defaultValue="true">
+				<Label>Enable Elexon Data:</Label>
+				<Description>Fetch price, demand, generation, and interconnector data (no API key required)</Description>
+			</Field>
+			<Field id="enableWarnings" type="checkbox" defaultValue="true">
+				<Label>Enable Grid Warnings:</Label>
+				<Description>Track NESO Electricity Margin Notices and other supply shortage warnings</Description>
+			</Field>
+			<Field id="sepWindow" type="separator"/>
+			<Field id="bestWindowHours" type="textfield" defaultValue="3">
+				<Label>Cleanest window length (hours):</Label>
+			</Field>
+			<Field id="bestWindowWithin" type="textfield" defaultValue="24">
+				<Label>Look ahead (hours):</Label>
+			</Field>
+			<Field id="windowNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Finds the lowest-carbon run of this length in the forecast, e.g. 3 hours for a dishwasher or EV top-up. Needs forecast data enabled. The forecast often reaches only 9 to 24 hours ahead.</Label>
+			</Field>
+		</ConfigUI>
+		<States>
+			<!-- Current Intensity States -->
+			<State id="currentIntensity">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Current Intensity</TriggerLabel>
+				<ControlPageLabel>Current Intensity (gCO2/kWh)</ControlPageLabel>
+			</State>
+			<State id="currentIntensityIndex">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Current Intensity Index</TriggerLabel>
+				<ControlPageLabel>Intensity Index</ControlPageLabel>
+			</State>
+			<State id="currentRegion">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Region</TriggerLabel>
+				<ControlPageLabel>Region</ControlPageLabel>
+			</State>
+		
+			<!-- Generation Mix States (%) -->
+			<State id="currentBiomass">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Biomass %</TriggerLabel>
+				<ControlPageLabel>Biomass %</ControlPageLabel>
+			</State>
+			<State id="currentCoal">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Coal %</TriggerLabel>
+				<ControlPageLabel>Coal %</ControlPageLabel>
+			</State>
+			<State id="currentImports">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Imports %</TriggerLabel>
+				<ControlPageLabel>Imports %</ControlPageLabel>
+			</State>
+			<State id="currentGas">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Gas %</TriggerLabel>
+				<ControlPageLabel>Gas %</ControlPageLabel>
+			</State>
+			<State id="currentNuclear">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Nuclear %</TriggerLabel>
+				<ControlPageLabel>Nuclear %</ControlPageLabel>
+			</State>
+			<State id="currentOther">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Other %</TriggerLabel>
+				<ControlPageLabel>Other %</ControlPageLabel>
+			</State>
+			<State id="currentHydro">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Hydro %</TriggerLabel>
+				<ControlPageLabel>Hydro %</ControlPageLabel>
+			</State>
+			<State id="currentSolar">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Solar %</TriggerLabel>
+				<ControlPageLabel>Solar %</ControlPageLabel>
+			</State>
+			<State id="currentWind">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Wind %</TriggerLabel>
+				<ControlPageLabel>Wind %</ControlPageLabel>
+			</State>
+			<State id="currentRenewables">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Renewables %</TriggerLabel>
+				<ControlPageLabel>Renewables % (Solar+Wind+Hydro)</ControlPageLabel>
+			</State>
+			<State id="currentFossil">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Fossil Fuels %</TriggerLabel>
+				<ControlPageLabel>Fossil Fuels % (Gas+Coal)</ControlPageLabel>
+			</State>
+		
+			<!-- Elexon Data States -->
+			<State id="currentPrice">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Current Price</TriggerLabel>
+				<ControlPageLabel>Price (£/MWh)</ControlPageLabel>
+			</State>
+			<State id="currentDemand">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Current Demand</TriggerLabel>
+				<ControlPageLabel>Demand (GW)</ControlPageLabel>
+			</State>
+			<State id="currentGeneration">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Current Generation</TriggerLabel>
+				<ControlPageLabel>Generation (GW)</ControlPageLabel>
+			</State>
+			<State id="currentTransfers">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Current Transfers</TriggerLabel>
+				<ControlPageLabel>Net Transfers (GW)</ControlPageLabel>
+			</State>
+		
+			<!-- Individual Interconnectors (GW) -->
+			<State id="currentBelgium">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Belgium Interconnector</TriggerLabel>
+				<ControlPageLabel>Belgium (GW)</ControlPageLabel>
+			</State>
+			<State id="currentDenmark">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Denmark Interconnector</TriggerLabel>
+				<ControlPageLabel>Denmark (GW)</ControlPageLabel>
+			</State>
+			<State id="currentFrance">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>France Interconnector</TriggerLabel>
+				<ControlPageLabel>France (GW)</ControlPageLabel>
+			</State>
+			<State id="currentIreland">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Ireland Interconnector</TriggerLabel>
+				<ControlPageLabel>Ireland (GW)</ControlPageLabel>
+			</State>
+			<State id="currentNetherlands">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Netherlands Interconnector</TriggerLabel>
+				<ControlPageLabel>Netherlands (GW)</ControlPageLabel>
+			</State>
+			<State id="currentNorway">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Norway Interconnector</TriggerLabel>
+				<ControlPageLabel>Norway (GW)</ControlPageLabel>
+			</State>
+		
+			<!-- Storage States -->
+			<State id="currentPumpedStorage">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Pumped Storage</TriggerLabel>
+				<ControlPageLabel>Pumped Storage (GW)</ControlPageLabel>
+			</State>
+			<State id="currentBatteryStorage">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Battery Storage</TriggerLabel>
+				<ControlPageLabel>Battery Storage (GW)</ControlPageLabel>
+			</State>
+		
+			<!-- Forecast States -->
+			<State id="forecastNextLowIntensity">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Next Low Intensity Period</TriggerLabel>
+				<ControlPageLabel>Next Low Period</ControlPageLabel>
+			</State>
+			<State id="forecastData">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Forecast Data</TriggerLabel>
+				<ControlPageLabel>Forecast (48h)</ControlPageLabel>
+			</State>
+		
+			<!-- Average States (24h) -->
+			<State id="today24hAvgIntensity">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>24h Avg Intensity</TriggerLabel>
+				<ControlPageLabel>24h Avg Intensity</ControlPageLabel>
+			</State>
+			<State id="today24hAvgPrice">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>24h Avg Price</TriggerLabel>
+				<ControlPageLabel>24h Avg Price</ControlPageLabel>
+			</State>
+			<State id="today24hAvgDemand">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>24h Avg Demand</TriggerLabel>
+				<ControlPageLabel>24h Avg Demand</ControlPageLabel>
+			</State>
+		
+			<!-- System States -->
+<State id="forecastNextIntensity">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Next Half-Hour Intensity</TriggerLabel>
+				<ControlPageLabel>Next Half-Hour (gCO2/kWh)</ControlPageLabel>
+			</State>
+			<State id="intensityTrend">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Intensity Trend</TriggerLabel>
+				<ControlPageLabel>Trend</ControlPageLabel>
+			</State>
+			<State id="bestWindowStart">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Cleanest Window Start</TriggerLabel>
+				<ControlPageLabel>Cleanest Window Start</ControlPageLabel>
+			</State>
+			<State id="bestWindowEnd">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Cleanest Window End</TriggerLabel>
+				<ControlPageLabel>Cleanest Window End</ControlPageLabel>
+			</State>
+			<State id="bestWindowAverage">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Cleanest Window Average Intensity</TriggerLabel>
+				<ControlPageLabel>Cleanest Window Avg (gCO2/kWh)</ControlPageLabel>
+			</State>
+			<State id="bestWindowStartsIn">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Cleanest Window Starts In (minutes)</TriggerLabel>
+				<ControlPageLabel>Cleanest Window Starts In</ControlPageLabel>
+			</State>
+			<State id="bestWindowNow">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>In Cleanest Window Now</TriggerLabel>
+				<ControlPageLabel>In Cleanest Window</ControlPageLabel>
+			</State>
+			<State id="bestWindowSummary">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Cleanest Window Summary</TriggerLabel>
+				<ControlPageLabel>Cleanest Window</ControlPageLabel>
+			</State>
+			<State id="marketPrice">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Wholesale Market Price</TriggerLabel>
+				<ControlPageLabel>Market Price (£/MWh)</ControlPageLabel>
+			</State>
+			<State id="gridWarningActive">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Grid Warning In Force</TriggerLabel>
+				<ControlPageLabel>Grid Warning In Force</ControlPageLabel>
+			</State>
+			<State id="gridWarningUpcoming">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Grid Warning Upcoming</TriggerLabel>
+				<ControlPageLabel>Grid Warning Upcoming</ControlPageLabel>
+			</State>
+			<State id="gridWarningType">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Grid Warning Type</TriggerLabel>
+				<ControlPageLabel>Grid Warning Type</ControlPageLabel>
+			</State>
+			<State id="gridWarningStart">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Grid Warning Start</TriggerLabel>
+				<ControlPageLabel>Grid Warning Start</ControlPageLabel>
+			</State>
+			<State id="gridWarningEnd">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Grid Warning End</TriggerLabel>
+				<ControlPageLabel>Grid Warning End</ControlPageLabel>
+			</State>
+			<State id="gridWarningShortfall">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Grid Warning Shortfall (MW)</TriggerLabel>
+				<ControlPageLabel>Shortfall (MW)</ControlPageLabel>
+			</State>
+			<State id="gridWarningSummary">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Grid Warning Summary</TriggerLabel>
+				<ControlPageLabel>Grid Warning</ControlPageLabel>
+			</State>
+			<State id="lastUpdate">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Update</TriggerLabel>
+				<ControlPageLabel>Last Update</ControlPageLabel>
+			</State>
+			<State id="elexonEnabled">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Elexon Data Enabled</TriggerLabel>
+				<ControlPageLabel>Elexon Enabled</ControlPageLabel>
+			</State>
+		</States>
+		<UiDisplayStateId>currentIntensity</UiDisplayStateId>
+	</Device>
+
+	<Device type="sensor" id="powerCutMonitor">
+		<Name>Power Cut Monitor</Name>
+		<ConfigUI>
+			<Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
+			<Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
+			<Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
+			<Field id="homeLat" type="textfield" defaultValue="" hidden="true"/>
+			<Field id="homeLng" type="textfield" defaultValue="" hidden="true"/>
+
+			<Field id="provider" type="menu" defaultValue="northernPowergrid">
+				<Label>Network operator:</Label>
+				<List class="self" method="providerList"/>
+			</Field>
+			<Field id="providerNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Covers North East England, Yorkshire and northern Lincolnshire. More of the UK will follow. If your estate is on an independent network (e.g. GTC), choose the operator that supplies the surrounding area.</Label>
+			</Field>
+			<Field id="distributorId" type="menu" defaultValue="">
+				<Label>Supply number starts with:</Label>
+				<List class="self" method="distributorList"/>
+			</Field>
+			<Field id="distributorNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional but recommended. The first two digits of the long number on your electricity bill (the 13-digit "supply number" or MPAN). It tells the plugin exactly which network your home is on, e.g. 15 for Northern Powergrid or 27 for GTC, and who to call. Only these two digits are stored.</Label>
+			</Field>
+			<Field id="sep1" type="separator"/>
+
+			<Field id="homePostcode" type="textfield" defaultValue="">
+				<Label>Your postcode:</Label>
+			</Field>
+			<Field id="extraPostcodes" type="textfield" defaultValue="">
+				<Label>Also watch postcodes:</Label>
+			</Field>
+			<Field id="extraNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional, comma-separated. Add neighbouring streets supplied directly by the operator, so a fault that also takes out your estate shows up even if your own postcode isn't listed.</Label>
+			</Field>
+			<Field id="radius" type="textfield" defaultValue="1">
+				<Label>Also watch within:</Label>
+			</Field>
+			<Field id="units" type="menu" defaultValue="miles">
+				<Label>Distance units:</Label>
+				<List>
+					<Option value="miles">Miles</Option>
+					<Option value="km">Kilometres</Option>
+				</List>
+			</Field>
+			<Field id="radiusNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>High-voltage faults within this distance turn the device on, since they can cut supply to a wider area. Low-voltage faults within it are only shown as nearby, as they only affect the streets listed. Set to 0 to match postcodes only.</Label>
+			</Field>
+			<Field id="useSubstation" type="checkbox" defaultValue="true">
+				<Label>Match by substation area:</Label>
+			</Field>
+			<Field id="substationNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Uses Northern Powergrid's network map to find the substation serving your home. Any fault in that substation's area counts, as does a high-voltage fault fed from the same upstream site. Needs a free Northern Powergrid API key in the plugin settings; without one, postcode and radius matching are used.</Label>
+			</Field>
+			<Field id="sep2" type="separator"/>
+			<Field id="includePlanned" type="checkbox" defaultValue="false">
+				<Label>Planned work turns device on:</Label>
+			</Field>
+			<Field id="plannedNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>When off, the device only turns on for unplanned power cuts. Planned work is still shown in the states.</Label>
+			</Field>
+			<Field id="sep3" type="separator"/>
+			<Field id="houseDevice" type="menu" defaultValue="none">
+				<Label>House power from device:</Label>
+				<List class="self" method="houseDeviceList" dynamicReload="true"/>
+				<CallbackMethod>houseDeviceChanged</CallbackMethod>
+			</Field>
+			<Field id="houseState" type="menu" defaultValue="">
+				<Label>State:</Label>
+				<List class="self" method="houseStateList" dynamicReload="true"/>
+			</Field>
+			<Field id="houseOffValue" type="textfield" defaultValue="true">
+				<Label>Mains is off when state is:</Label>
+			</Field>
+			<Field id="houseNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional. Pick something that knows when your mains supply drops, such as a UPS "on battery" state (value true) or a mains-powered sensor's online state. The plugin reacts immediately, checks the operator feed straight away, and tells you whether the cut has been reported.</Label>
+			</Field>
+			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
+				<Label>House power off turns device on:</Label>
+			</Field>
+			<Field id="idnoContact" type="textfield" defaultValue="">
+				<Label>Who to call if not reported:</Label>
+			</Field>
+			<Field id="idnoNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional, e.g. "GTC on 0800 032 6990" if your estate is on an independent network. Shown in the diagnosis when your power is off but the operator hasn't reported anything. Leave blank to suggest 105.</Label>
+			</Field>
+		</ConfigUI>
+		<States>
+			<State id="status">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Status</TriggerLabel>
+				<ControlPageLabel>Status</ControlPageLabel>
+			</State>
+			<State id="powerCut">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Unplanned Power Cut Nearby</TriggerLabel>
+				<ControlPageLabel>Power Cut</ControlPageLabel>
+			</State>
+			<State id="plannedWork">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Planned Work In Progress</TriggerLabel>
+				<ControlPageLabel>Planned Work</ControlPageLabel>
+			</State>
+			<State id="plannedUpcoming">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Planned Work Upcoming</TriggerLabel>
+				<ControlPageLabel>Planned Work Upcoming</ControlPageLabel>
+			</State>
+			<State id="incidentCount">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Number of Incidents Affecting Area</TriggerLabel>
+				<ControlPageLabel>Incidents</ControlPageLabel>
+			</State>
+			<State id="reference">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Incident Reference</TriggerLabel>
+				<ControlPageLabel>Reference</ControlPageLabel>
+			</State>
+			<State id="nature">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Incident Type</TriggerLabel>
+				<ControlPageLabel>Type</ControlPageLabel>
+			</State>
+			<State id="networkLevel">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Network Level</TriggerLabel>
+				<ControlPageLabel>Network Level</ControlPageLabel>
+			</State>
+			<State id="cause">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Cause</TriggerLabel>
+				<ControlPageLabel>Cause</ControlPageLabel>
+			</State>
+			<State id="progress">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Progress Message</TriggerLabel>
+				<ControlPageLabel>Progress</ControlPageLabel>
+			</State>
+			<State id="reason">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Reason</TriggerLabel>
+				<ControlPageLabel>Reason</ControlPageLabel>
+			</State>
+			<State id="matchedBy">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Matched By</TriggerLabel>
+				<ControlPageLabel>Matched By</ControlPageLabel>
+			</State>
+			<State id="matchedPostcodes">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Watched Postcodes Affected</TriggerLabel>
+				<ControlPageLabel>Postcodes Affected</ControlPageLabel>
+			</State>
+			<State id="distance">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Distance to Incident</TriggerLabel>
+				<ControlPageLabel>Distance</ControlPageLabel>
+			</State>
+			<State id="customersAffected">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Customers Affected</TriggerLabel>
+				<ControlPageLabel>Customers Affected</ControlPageLabel>
+			</State>
+			<State id="startTime">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Start Time</TriggerLabel>
+				<ControlPageLabel>Started</ControlPageLabel>
+			</State>
+			<State id="estimatedRestoration">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Estimated Restoration</TriggerLabel>
+				<ControlPageLabel>Back On By</ControlPageLabel>
+			</State>
+			<State id="restorationWindow">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Restoration Window</TriggerLabel>
+				<ControlPageLabel>Restoration Window</ControlPageLabel>
+			</State>
+			<State id="minutesToRestoration">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Minutes to Estimated Restoration</TriggerLabel>
+				<ControlPageLabel>Minutes to Restoration</ControlPageLabel>
+			</State>
+			<State id="otherIncidents">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Other Incidents</TriggerLabel>
+				<ControlPageLabel>Other Incidents</ControlPageLabel>
+			</State>
+			<State id="recentlyRestored">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Recently Restored</TriggerLabel>
+				<ControlPageLabel>Recently Restored</ControlPageLabel>
+			</State>
+			<State id="nearbyPowerCut">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Nearby Power Cut (Not Affecting You)</TriggerLabel>
+				<ControlPageLabel>Nearby Power Cut</ControlPageLabel>
+			</State>
+			<State id="nearbyCount">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Nearby Power Cuts Count</TriggerLabel>
+				<ControlPageLabel>Nearby Count</ControlPageLabel>
+			</State>
+			<State id="nearbySummary">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearby Power Cuts</TriggerLabel>
+				<ControlPageLabel>Nearby Power Cuts</ControlPageLabel>
+			</State>
+<State id="housePower">
+				<ValueType>String</ValueType>
+				<TriggerLabel>House Power (on/off)</TriggerLabel>
+				<ControlPageLabel>House Power</ControlPageLabel>
+			</State>
+			<State id="diagnosis">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Diagnosis</TriggerLabel>
+				<ControlPageLabel>Diagnosis</ControlPageLabel>
+			</State>
+			<State id="lastPowerCut">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Power Cut</TriggerLabel>
+				<ControlPageLabel>Last Power Cut</ControlPageLabel>
+			</State>
+			<State id="lastPowerCutDuration">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Power Cut Duration</TriggerLabel>
+				<ControlPageLabel>Last Cut Duration</ControlPageLabel>
+			</State>
+			<State id="lastPowerCutMinutes">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Last Power Cut Duration (minutes)</TriggerLabel>
+				<ControlPageLabel>Last Cut (min)</ControlPageLabel>
+			</State>
+			<State id="lastPowerCutReference">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Power Cut Reference</TriggerLabel>
+				<ControlPageLabel>Last Cut Reference</ControlPageLabel>
+			</State>
+			<State id="powerCutsLast12Months">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Power Cuts in Last 12 Months</TriggerLabel>
+				<ControlPageLabel>Cuts (12 months)</ControlPageLabel>
+			</State>
+<State id="networkOperator">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Network Operator (from supply number)</TriggerLabel>
+				<ControlPageLabel>Your Network</ControlPageLabel>
+			</State>
+			<State id="networkType">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Network Type</TriggerLabel>
+				<ControlPageLabel>Network Type</ControlPageLabel>
+			</State>
+			<State id="emergencyNumber">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Emergency Number</TriggerLabel>
+				<ControlPageLabel>Emergency Number</ControlPageLabel>
+			</State>
+			<State id="substation">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Substation Serving Home</TriggerLabel>
+				<ControlPageLabel>Substation</ControlPageLabel>
+			</State>
+			<State id="upstreamSite">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Upstream Site</TriggerLabel>
+				<ControlPageLabel>Upstream Site</ControlPageLabel>
+			</State>
+			<State id="provider">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Network Operator</TriggerLabel>
+				<ControlPageLabel>Operator</ControlPageLabel>
+			</State>
+			<State id="feedOk">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Feed Available</TriggerLabel>
+				<ControlPageLabel>Feed OK</ControlPageLabel>
+			</State>
+			<State id="lastError">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Error</TriggerLabel>
+				<ControlPageLabel>Last Error</ControlPageLabel>
+			</State>
+			<State id="lastUpdate">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Update</TriggerLabel>
+				<ControlPageLabel>Last Update</ControlPageLabel>
+			</State>
+		</States>
+		<UiDisplayStateId>status</UiDisplayStateId>
+	</Device>
+</Devices>

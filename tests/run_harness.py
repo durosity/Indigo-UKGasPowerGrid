@@ -1,0 +1,333 @@
+"""
+Offline harness: runs plugin.py against saved Northern Powergrid payloads
+using a minimal fake 'indigo' module. Usage: python3 tests/run_harness.py
+"""
+import copy, json, os, sys, types
+HERE = os.path.dirname(os.path.abspath(__file__))
+SP = os.path.join(HERE, "..", "UKGasPowerGrid.indigoPlugin", "Contents", "Server Plugin")
+sys.path.insert(0, SP)
+
+log = []
+class Logger:
+    def __getattr__(self, lvl): return lambda msg, *a, **k: log.append((lvl, msg))
+class Dev:
+    def __init__(self, id, name, props, typeId="powerCutMonitor"):
+        self.id, self.name, self.pluginProps, self.sharedProps = id, name, props, {}
+        self.deviceTypeId = typeId
+        self.pluginId = "com.durosity.indigoplugin.ukgaspowergrid"
+        self.enabled = self.configured = True; self.states = {}
+    def updateStatesOnServer(self, lst):
+        for s in lst: self.states[s["key"]] = s["value"]
+    def updateStateOnServer(self, k, v, uiValue=None): self.states[k] = v
+    def updateStateImageOnServer(self, i): pass
+    def stateListOrDisplayStateIdChanged(self): pass
+    def replaceSharedPropsOnServer(self, p): self.sharedProps = p
+saved = []
+class Devices(dict):
+    def subscribeToChanges(self): pass
+    def iter(self, f=""):
+        t = f.split(".", 1)[1] if "." in f else None
+        return [d for d in self.values() if t is None or d.deviceTypeId == t]
+class PluginBase:
+    class StopThread(Exception): pass
+    def __init__(self, pid, name, ver, prefs, **k):
+        self.pluginPrefs, self.logger, self.pluginId = prefs, Logger(), pid
+    def deviceUpdated(self, o, n): pass
+    def savePluginPrefs(self): saved.append(1)
+fired = []
+indigo = types.SimpleNamespace(
+    PluginBase=PluginBase, Dict=dict, devices=Devices(),
+    kStateImageSel=types.SimpleNamespace(SensorTripped=1, SensorOff=0),
+    trigger=types.SimpleNamespace(execute=lambda t: fired.append(t.pluginTypeId)),
+    variables={7: types.SimpleNamespace(name="forecastVar")},
+    variable=types.SimpleNamespace(updateValue=lambda vid, value: stored.__setitem__(vid, value)))
+stored = {}
+sys.modules["indigo"] = indigo
+import plugin as P
+from providers import PROVIDERS
+
+rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.6", {"pollMinutes": 5})
+class Trig:
+    def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
+for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
+    plug.triggerStartProcessing(Trig(i, t, {"deviceId": "any", "includePlanned": False}))
+Trig.name = "t"
+
+dev = Dev(1, "Test Monitor", {"provider": "northernPowergrid", "homePostcode": "BD2 4ZZ",
+          "homeLat": "53.83", "homeLng": "-1.74", "radius": "1.5", "units": "miles",
+          "extraPostcodes": "BD2 4HE", "includePlanned": False})
+indigo.devices[1] = dev
+near = Dev(3, "Radius Only", {"provider": "northernPowergrid", "homePostcode": "BD2 4ZZ",
+           "homeLat": "53.83", "homeLng": "-1.74", "radius": "1.5", "units": "miles",
+           "extraPostcodes": "", "includePlanned": False})
+indigo.devices[3] = near
+plug.deviceStartComm(near)
+plug.deviceStartComm(dev)
+
+def run(data, label):
+    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(data)
+    fired.clear(); log.clear(); plug._poll_all()
+    print(f"\n== {label}\n status: {dev.states['status']}\n on: {dev.states['onOffState']}  ref: {dev.states['reference']}"
+          f"  by: {dev.states['matchedBy']} ({dev.states['networkLevel']})  dist: {dev.states['distance']}  ETR: {dev.states['estimatedRestoration']}  window: {dev.states['restorationWindow']}")
+    print(" fired:", fired); [print(" log:", m) for _, m in log if _ == "info"]
+    print(f" [radius-only monitor] on: {near.states['onOffState']}  status: {near.states['status']}  "
+          f"nearby: {near.states['nearbyPowerCut']} {near.states['nearbySummary']!r}")
+
+run(rows, "1. startup baseline (no events expected)")
+later = copy.deepcopy(rows)
+for r in later:
+    if r["reference"] == "INCD-848257-A": r["estimatedtimetillresolution"] = "2026-12-14T05:00:00+00:00"
+run(later, "2. ETR moved")
+gone = [r for r in later if r["reference"] != "INCD-848257-A"]
+run(gone, "3. incident cleared")
+run(later, "4. incident back (new cut)")
+def fail(s, timeout=30): raise P.ProviderError("Northern Powergrid: HTTP 503")
+PROVIDERS["northernPowergrid"].fetch = fail
+for n in range(3): plug._poll_all()
+print("\n== 5. feed down x3\n status:", dev.states["status"], "| feedOk:", dev.states["feedOk"], "| errors:", [m for l, m in log if l == "error"])
+print("\nsql ignore:", dev.sharedProps)
+
+
+# ---------------------------------------------------------------- Grid Intensity
+print("\n\n######## GRID INTENSITY")
+g = Dev(2, "Grid NE1", {"postcode": "NE1 8QH", "updateFrequency": "900", "enableForecast": True,
+        "enableGeneration": True, "enableElexon": True}, "gridIntensity")
+indigo.devices[2] = g
+plug.deviceStartComm(g)
+gtrigs = [("intensityBelowThreshold", {"threshold": "100"}), ("intensityAboveThreshold", {"threshold": "200"}),
+          ("intensityIndexChanged", {"targetIndex": "any"}), ("priceBelowThreshold", {"threshold": "50"}),
+          ("renewablesAboveThreshold", {"threshold": "50"})]
+for i, (t, props) in enumerate(gtrigs, start=100):
+    plug.triggerStartProcessing(Trig(i, t, {"deviceId": "2", **props}))
+plug.triggerStartProcessing(Trig(200, "intensityBelowThreshold", {"deviceId": "999", "threshold": "100"}))
+
+fired.clear(); log.clear()
+plug._update_grid(g, plug.grid_rt[2])            # LIVE APIs
+print("live update states:")
+for k in ["currentIntensity","currentIntensityIndex","currentRegion","currentWind","currentRenewables","currentFossil",
+          "currentPrice","today24hAvgPrice","currentDemand","today24hAvgDemand","currentGeneration","currentTransfers",
+          "currentFrance","currentNorway","currentIreland","currentPumpedStorage","forecastNextLowIntensity",
+          "today24hAvgIntensity","elexonEnabled","lastUpdate"]:
+    print(f"   {k:26} {g.states.get(k)!r}")
+print("   forecastData", str(g.states.get("forecastData"))[:110], "...")
+print(" fired on first (baseline) update:", fired, "| warnings:", [m for l, m in log if l in ("warning","error")])
+
+# scripted readings to test crossings
+import grid_data
+seq = [  # intensity, index, price, renewables(wind)
+    (150, "moderate", 80, 40),   # 1: nothing crosses
+    (90,  "low",      45, 55),   # 2: below100, index change, price<50, renew>50
+    (80,  "low",      40, 60),   # 3: still below -> must NOT re-fire
+    (210, "high",     60, 30),   # 4: above200, index change
+    (220, "high",     70, 30),   # 5: nothing
+]
+def fake(intensity, index, price, wind):
+    plug.grid.current = lambda oc, **k: {"region": "North East England", "intensity": intensity, "index": index,
+        "mix": [{"fuel": "wind", "perc": wind}], "regional": True}
+    plug.grid.prices = lambda: {"price": price, "avg_price": price}
+plug.grid.forecast = lambda oc, **k: []
+plug.grid.demand = lambda: {"demand": 30, "avg_demand": 31}
+plug.grid.fuelinst = lambda: {"generation": 28, "transfers": 1, "countries": {"France": 1}, "pumped": 0}
+plug.grid_rt[2]["prev"] = {}
+for n, vals in enumerate(seq, 1):
+    fake(*vals); fired.clear()
+    plug._update_grid(g, plug.grid_rt[2])
+    print(f" step {n} {vals}: fired {fired}")
+
+def bad(*a, **k): raise grid_data.GridDataError("HTTP 503")
+plug.grid.prices = bad; log.clear()
+for _ in range(3): plug._update_grid(g, plug.grid_rt[2])
+print(" price source down x3 -> warnings logged:", [m for l, m in log if l == "warning"], "| price kept:", g.states["currentPrice"])
+plug.grid.prices = lambda: {"price": 55, "avg_price": 55}; log.clear(); plug._update_grid(g, plug.grid_rt[2])
+print(" recovery:", [m for l, m in log if l == "info"])
+
+plug.grid.forecast = grid_data.GridData(plug.session).forecast
+plug.getForecast(types.SimpleNamespace(props={"deviceId": "2", "hoursAhead": "3", "variableId": "7"}))
+print(" getForecast variable:", stored.get(7, "")[:120])
+print(" device list for events:", plug.getDeviceList())
+print(" sql ignore grid:", g.sharedProps)
+
+# ---- regional blip must not flip to national
+print("\n######## REGIONAL BLIP")
+real = grid_data.GridData(plug.session)
+g2 = Dev(4, "Blip test", {"postcode": "NE1", "updateFrequency": "900", "enableForecast": False,
+         "enableGeneration": True, "enableElexon": False}, "gridIntensity")
+indigo.devices[4] = g2; plug.deviceStartComm(g2)
+plug.grid.current = real.current
+plug._update_grid(g2, plug.grid_rt[4])
+print(" before:", g2.states["currentRegion"], g2.states["currentIntensity"])
+orig_get = real._get
+def flaky(url, params=None):
+    if "/regional/" in url: raise grid_data.GridDataError("HTTP 502")
+    return orig_get(url, params)
+real._get = flaky; log.clear(); fired.clear()
+plug._update_grid(g2, plug.grid_rt[4])
+print(" during blip:", g2.states["currentRegion"], g2.states["currentIntensity"], "| warnings:", [m for l, m in log if l == "warning"])
+real._get = orig_get; log.clear()
+plug._update_grid(g2, plug.grid_rt[4])
+print(" after:", g2.states["currentRegion"], g2.states["currentIntensity"], "| info:", [m for l, m in log if l == "info"])
+
+# ======================================================================
+# 1.00.4 features
+# ======================================================================
+from datetime import datetime, timezone, timedelta
+print("\n######## HOUSE MAINS DETECTION + HISTORY")
+ups = Dev(50, "UPS", {}, "ups"); ups.pluginId = "other.plugin"; ups.states = {"onBattery": False}
+indigo.devices[50] = ups
+home = Dev(60, "Home Power", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH",
+           "homeLat": "54.978423", "homeLng": "-1.610589", "radius": "0.2", "units": "miles", "extraPostcodes": "",
+           "includePlanned": False, "houseDevice": "50", "houseState": "onBattery", "houseOffValue": "true",
+           "houseOffTurnsOn": True, "idnoContact": "GTC on 0800 032 6990"})
+indigo.devices[60] = home
+for i, t in enumerate(["housePowerLost", "housePowerRestored"], start=300):
+    plug.triggerStartProcessing(Trig(i, t, {"deviceId": "any"}))
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows)
+plug.deviceStartComm(home)
+plug._poll_all()
+print(" startup:", home.states["status"], "|", home.states["housePower"], "|", home.states["diagnosis"], "| on:", home.states["onOffState"])
+
+def ups_set(v):
+    old = copy.deepcopy(ups.states); ups.states["onBattery"] = v
+    plug.deviceUpdated(types.SimpleNamespace(id=50, states=old), ups)
+fired.clear(); log.clear()
+ups_set(True)
+print(" mains lost:", home.states["status"], "| on:", home.states["onOffState"], "| fired:", fired)
+print("   diagnosis:", home.states["diagnosis"])
+print("   poll interval while off:", plug._poll_seconds(), "s | next_poll reset:", plug.next_poll == 0)
+print("   history:", home.states["lastPowerCut"], home.states["lastPowerCutDuration"], home.states["powerCutsLast12Months"])
+# operator then reports an incident at our postcode
+rep_rows = copy.deepcopy([r for r in rows if r["reference"] == "INCD-848257-A"])
+for r in rep_rows: r["postcode"] = ["NE1 8QH"]; r["lat"], r["lng"] = 54.978423, -1.610589
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + rep_rows)
+fired.clear(); plug._poll_all()
+print(" operator reports it:", home.states["status"], "| fired:", fired)
+print("   diagnosis:", home.states["diagnosis"], "| history ref:", home.states["lastPowerCutReference"])
+# backdate the open entry 95 minutes so the duration is visible, then restore
+plug.history[str(home.id)][-1]["start"] = (datetime.now(timezone.utc) - timedelta(minutes=95)).isoformat()
+fired.clear(); log.clear(); ups_set(False)
+print(" mains back:", home.states["status"], "| on:", home.states["onOffState"], "| fired:", fired)
+print("   log:", [m for l, m in log if l == "info"])
+print("   history:", home.states["lastPowerCut"], "|", home.states["lastPowerCutDuration"], "|",
+      home.states["lastPowerCutMinutes"], "min |", home.states["lastPowerCutReference"], "| count", home.states["powerCutsLast12Months"])
+print("   saved to prefs:", "history" in plug.pluginPrefs, "| poll interval back to", plug._poll_seconds(), "s")
+# no-device monitor shows 'not set'
+print(" monitor without house device:", dev.states.get("housePower"), "| history from operator feed:",
+      dev.states.get("lastPowerCut"), dev.states.get("lastPowerCutReference"), dev.states.get("powerCutsLast12Months"))
+ups_set(True); ups_set(False)
+print(" history count after a second outage:", home.states["powerCutsLast12Months"])
+
+print("\n######## PLANNED WORK STARTING SOON")
+plug.triggerStartProcessing(Trig(400, "plannedWorkStartingSoon", {"deviceId": "any", "minutes": "60"}))
+soon = copy.deepcopy([r for r in rows if r["reference"] == "PPCR81747"])
+start = datetime.now(timezone.utc) + timedelta(minutes=45)
+for r in soon:
+    r["loggedtime"] = start.isoformat(); r["isaffected"] = 0; r["reference"] = "PPCR99999"
+    r["postcode"] = ["NE1 8QH"]; r["lat"], r["lng"] = 54.978423, -1.610589
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + soon)
+fired.clear(); log.clear(); plug._poll_all()
+print(" first poll:", home.states["status"], "| plannedUpcoming:", home.states["plannedUpcoming"], "| fired:", fired)
+fired.clear(); plug._poll_all()
+print(" second poll (must not repeat):", fired)
+
+print("\n######## NEW GRID TRIGGERS")
+g3 = Dev(70, "Grid triggers", {"postcode": "NE1", "enableForecast": True, "enableGeneration": True,
+         "enableElexon": True, "enableWarnings": True, "bestWindowHours": "1", "bestWindowWithin": "24"}, "gridIntensity")
+indigo.devices[70] = g3; plug.deviceStartComm(g3)
+for i, (t, props) in enumerate([("bestWindowStarted", {}), ("gridWarningIssued", {}), ("gridWarningStarted", {}),
+                                ("priceBelowThreshold", {"threshold": "100", "priceSource": "market"})], start=500):
+    plug.triggerStartProcessing(Trig(i, t, {"deviceId": "70", **props}))
+now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+half = now - timedelta(minutes=now.minute % 30)
+def fc_from(offset_low):
+    # forecast where the cleanest hour starts `offset_low` half-hours from now
+    return [{"from": half + timedelta(minutes=30 * i), "to": half + timedelta(minutes=30 * (i + 1)),
+             "forecast": 10 if offset_low <= i < offset_low + 2 else 200, "index": ""} for i in range(16)]
+notice = lambda st, en: {"type": "Electricity Margin Notice", "start": st, "end": en, "shortfall": 900, "issued": now, "text": ""}
+plug.grid.current = lambda oc, **k: {"region": "North East England", "intensity": 150, "index": "moderate", "mix": [], "regional": True}
+plug.grid.demand = lambda: {"demand": 30, "avg_demand": 31}
+plug.grid.prices = lambda: {"price": 120, "avg_price": 110}
+plug.grid.fuelinst = lambda: {"generation": 28, "transfers": 1, "countries": {}, "pumped": 0}
+scenarios = [
+    ("baseline", 3, [], 130),
+    ("nothing changes", 3, [], 125),
+    ("new margin notice issued (upcoming)", 3, [notice(now + timedelta(hours=2), now + timedelta(hours=5))], 120),
+    ("window begins + notice in force + market < 100", 0, [notice(now - timedelta(minutes=1), now + timedelta(hours=3))], 95),
+    ("still in window, notice still on, price still low", 0, [notice(now - timedelta(minutes=1), now + timedelta(hours=3))], 90),
+]
+for label, off, notices, mprice in scenarios:
+    plug.grid.forecast = lambda oc, fallback=True, f=fc_from(off): f
+    plug.grid.warnings = lambda n=notices: n
+    plug.grid.market_price = lambda p=mprice: {"price": p, "at": now}
+    fired.clear(); log.clear(); plug._update_grid(g3, plug.grid_rt[70])
+    print(f" {label}: fired {fired}")
+print("   states:", g3.states["bestWindowSummary"], "|", g3.states["gridWarningSummary"], "| market", g3.states["marketPrice"])
+
+
+# ======================================================================
+# 1.00.5: supply number + substation matching
+# ======================================================================
+print("\n######## SUPPLY NUMBER + SUBSTATION AREAS")
+from npg_network import NetworkDataError
+HOME_AREA = {"substation": "Example Substation", "spid": "100000001", "upstream": "Example Upstream"}
+lookups = []
+def fake_area_at(lat, lng, key, max_age=None):
+    lookups.append((round(lat, 3), round(lng, 3)))
+    if key == "bad":
+        raise NetworkDataError("Northern Powergrid didn't accept the API key (HTTP 401); check it in the plugin settings")
+    if abs(lat - 54.978423) < 0.001:
+        return HOME_AREA
+    return {"substation": "Somewhere Else", "spid": "999", "upstream": "Example Upstream"}
+plug.npg.area_at = fake_area_at
+plug.npg.home_area = lambda lat, lng, key: fake_area_at(lat, lng, key)
+
+sub = Dev(80, "Substation Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH",
+          "homeLat": "54.978423", "homeLng": "-1.610589", "radius": "0", "units": "miles", "extraPostcodes": "",
+          "includePlanned": False, "distributorId": "27", "useSubstation": True,
+          "houseDevice": "none", "idnoContact": ""})
+indigo.devices[80] = sub
+plug.deviceStartComm(sub)
+
+# an LV fault in the home substation area (different postcode, radius 0) and an HV fault elsewhere upstream
+lv_rows = copy.deepcopy([r for r in rows if r["reference"] == "INCD-848259-A"])
+for r in lv_rows: r["reference"] = "INCD-LV-HOME"; r["postcode"] = ["NE1 8ZZ"]; r["lat"], r["lng"] = 54.978623, -1.610089
+hv_rows = copy.deepcopy([r for r in rows if r["reference"] == "INCD-836650-A"])
+for r in hv_rows: r["reference"] = "INCD-HV-UP"; r["postcode"] = ["NE4 5AA"]; r["lat"], r["lng"] = 55.018423, -1.660589; r["isaffected"] = 1
+lv_far = copy.deepcopy(lv_rows)
+for r in lv_far: r["reference"] = "INCD-LV-OTHER"; r["lat"], r["lng"] = 55.028423, -1.650589
+
+def feed(extra):
+    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + extra)
+
+# 1) no API key: network states from the supply number only, no lookups
+plug.pluginPrefs["npgApiKey"] = ""
+feed(lv_rows); lookups.clear(); plug._poll_all()
+print(" no key:", sub.states["status"], "| network:", sub.states["networkOperator"], "|", sub.states["networkType"],
+      "| emergency:", sub.states["emergencyNumber"], "| substation:", repr(sub.states["substation"]), "| lookups:", len(lookups))
+
+# 2) with key: LV fault in home substation area counts even with radius 0
+plug.pluginPrefs["npgApiKey"] = "good"
+plug.runtime[80]["area_checked"] = 0
+fired.clear(); log.clear(); lookups.clear(); plug._poll_all()
+print(" key, LV in my area:", sub.states["status"], "| by:", sub.states["matchedBy"], "| on:", sub.states["onOffState"],
+      "| substation:", sub.states["substation"], "/", sub.states["upstreamSite"], "| lookups:", len(lookups))
+print("   log:", [m for l, m in log if l == "info" and "Substation" in m or "home is in" in m])
+lookups.clear(); plug._poll_all()
+print(" next poll lookups (cached, expect 1 for the far Yorkshire ones within 25km? none):", len(lookups))
+
+# 3) HV fault elsewhere on the same upstream counts; LV fault in another area of the upstream doesn't
+feed(hv_rows + lv_far); fired.clear(); plug._poll_all()
+print(" HV upstream + LV other area:", sub.states["status"], "| by:", sub.states["matchedBy"], "| nearby:", sub.states["nearbySummary"] or "-")
+
+# 4) bad key: one warning, monitor keeps working on postcode/radius
+plug.pluginPrefs["npgApiKey"] = "bad"; plug.runtime[80]["area_checked"] = 0; plug.area_logged = ""
+log.clear(); plug._poll_all(); plug.runtime[80]["area_checked"] = 0; plug._poll_all()
+print(" bad key warnings (expect 1):", [m for l, m in log if l == "warning"])
+
+# 5) diagnosis uses GTC's number from the supply number when the house loses power
+plug.pluginPrefs["npgApiKey"] = ""
+sub.pluginProps.update({"houseDevice": "50", "houseState": "onBattery", "houseOffValue": "true"})
+plug._register_house(sub); plug.runtime[80]["house"] = None; plug._house_check(sub, render=False)
+feed([]); ups_set(True)
+print(" house off, unreported:", sub.states["diagnosis"])
+ups_set(False)
