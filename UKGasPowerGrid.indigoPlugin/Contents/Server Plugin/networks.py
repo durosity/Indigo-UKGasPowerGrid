@@ -45,7 +45,7 @@ DISTRIBUTORS = {
 
 def describe(dist_id):
     """Return a dict about a distributor ID, or None if unknown/blank."""
-    row = DISTRIBUTORS.get(str(dist_id or "").strip())
+    row = DISTRIBUTORS.get(str(dist_id or "").strip())   # "none" / "" -> not set
     if not row:
         return None
     name, licensee, region, provider, phone = row
@@ -63,7 +63,7 @@ def describe(dist_id):
 
 
 def menu_items():
-    items = [("", "Not set")]
+    items = [("none", "Not set")]
     for did, (name, licensee, region, _p, _ph) in DISTRIBUTORS.items():
         where = region or "independent network"
         items.append((did, f"{did} - {name} ({where})"))

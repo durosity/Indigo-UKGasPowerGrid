@@ -325,7 +325,7 @@
 			<Field id="providerNote" type="label" fontSize="small" fontColor="darkgray">
 				<Label>Covers North East England, Yorkshire and northern Lincolnshire. More of the UK will follow. If your estate is on an independent network (e.g. GTC), choose the operator that supplies the surrounding area.</Label>
 			</Field>
-			<Field id="distributorId" type="menu" defaultValue="">
+			<Field id="distributorId" type="menu" defaultValue="none">
 				<Label>Supply number starts with:</Label>
 				<List class="self" method="distributorList"/>
 			</Field>
@@ -379,11 +379,21 @@
 				<Label>State:</Label>
 				<List class="self" method="houseStateList" dynamicReload="true"/>
 			</Field>
-			<Field id="houseOffValue" type="textfield" defaultValue="true">
-				<Label>Mains is off when state is:</Label>
+			<Field id="houseMode" type="menu" defaultValue="equals">
+				<Label>Mains is off when state:</Label>
+				<List>
+					<Option value="equals">Equals a value</Option>
+					<Option value="below">Is below a number</Option>
+				</List>
+			</Field>
+			<Field id="houseOffValue" type="textfield" defaultValue="true" visibleBindingId="houseMode" visibleBindingValue="equals">
+				<Label>Value:</Label>
+			</Field>
+			<Field id="houseThreshold" type="textfield" defaultValue="200" visibleBindingId="houseMode" visibleBindingValue="below">
+				<Label>Below:</Label>
 			</Field>
 			<Field id="houseNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Optional. Pick something that knows when your mains supply drops, such as a UPS "on battery" state (value true) or a mains-powered sensor's online state. The plugin reacts immediately, checks the operator feed straight away, and tells you whether the cut has been reported.</Label>
+				<Label>Optional. Pick something that knows when your mains supply drops: a UPS "on battery" state equal to true, or its input voltage below a number such as 200 (not its output voltage, which the UPS keeps up). Numeric readings must rise 5 above the threshold to count as back on. The plugin reacts immediately, checks the operator feed straight away, and tells you whether the cut has been reported.</Label>
 			</Field>
 			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
 				<Label>House power off turns device on:</Label>

@@ -71,7 +71,7 @@ Each monitor watches your postcode, any extra postcodes you add, and everything 
 
 This works even when no postcode near you is listed. It follows Northern Powergrid's model of its own network. On an independent network, your house power detection (below) is still the final word on whether you're actually off.
 
-**House power detection (optional).** Point the monitor at any Indigo device state that knows when your mains supply drops, such as a UPS "on battery" state (value `true`) or a mains-only sensor's online state. The plugin then:
+**House power detection (optional).** Point the monitor at any Indigo device state that knows when your mains supply drops. Choose either *Equals a value*, e.g. a UPS "on battery" state equal to `true` or a mains-only sensor's online state, or *Is below a number*, e.g. the UPS's **input** voltage below 200. A UPS keeps its *output* voltage up during a cut, so don't use that. Numeric readings must rise 5 above the threshold to count as back on. The plugin then:
 
 - reacts the moment that state changes;
 - checks the operator feed straight away, and every 2 minutes while you're off;

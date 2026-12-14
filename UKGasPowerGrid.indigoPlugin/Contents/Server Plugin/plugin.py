@@ -52,6 +52,7 @@ AREA_LOOKUPS_PER_POLL = 30
 AREA_RETRY_SECS = 15 * 60
 HISTORY_DAYS = 400             # power cut history kept per monitor
 HOUSE_POLL_SECS = 120           # check the feed this often while the house is off
+HOUSE_HYSTERESIS = 5.0          # numeric mode: must rise this far above the threshold to count as back on
 LOW_INTENSITY = 100             # gCO2/kWh for forecastNextLowIntensity (as in Grid Intensity)
 GRID_FUELS = {"biomass": "currentBiomass", "coal": "currentCoal", "imports": "currentImports",
               "gas": "currentGas", "nuclear": "currentNuclear", "other": "currentOther",
@@ -257,7 +258,12 @@ class Plugin(indigo.PluginBase):
         if valuesDict.get("houseDevice", "none") not in ("", "none"):
             if not valuesDict.get("houseState"):
                 errors["houseState"] = "Choose the state that shows mains power."
-            if not str(valuesDict.get("houseOffValue", "")).strip():
+            if valuesDict.get("houseMode", "equals") == "below":
+                try:
+                    float(valuesDict.get("houseThreshold", ""))
+                except (TypeError, ValueError):
+                    errors["houseThreshold"] = "Enter a number, e.g. 200 for input voltage."
+            elif not str(valuesDict.get("houseOffValue", "")).strip():
                 errors["houseOffValue"] = "Enter the value that means mains is off, e.g. true."
 
         if valuesDict.get("provider") not in PROVIDERS:
@@ -746,9 +752,15 @@ class Plugin(indigo.PluginBase):
         if hid in ("", "none", None):
             return None
         try:
-            return int(hid), p.get("houseState", ""), str(p.get("houseOffValue", "")).strip().lower()
+            hid = int(hid)
         except (TypeError, ValueError):
             return None
+        mode = p.get("houseMode", "equals")
+        try:
+            threshold = float(p.get("houseThreshold", 200))
+        except (TypeError, ValueError):
+            threshold = 200.0
+        return hid, p.get("houseState", ""), mode, str(p.get("houseOffValue", "")).strip().lower(), threshold
 
     def _register_house(self, dev):
         for ids in self.house_watch.values():
@@ -762,13 +774,22 @@ class Plugin(indigo.PluginBase):
         cfg = self._house_config(dev)
         if not cfg:
             return None
-        hid, state, off_value = cfg
+        hid, state, mode, off_value, threshold = cfg
         try:
             value = indigo.devices[hid].states.get(state)
         except KeyError:
             return None
         if value is None:
             return None
+        if mode == "below":
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return None
+            was_off = (self.runtime.get(dev.id) or {}).get("house")
+            # once off, it must climb back past the threshold plus a margin, so a
+            # reading hovering at the threshold doesn't flip it on and off
+            return number < (threshold + HOUSE_HYSTERESIS if was_off else threshold)
         return str(value).strip().lower() == off_value
 
     def _house_turns_on(self, dev, house):
@@ -788,6 +809,10 @@ class Plugin(indigo.PluginBase):
             return
         off = self._house_off(dev)
         was = rt["house"]
+        if off is None and was is not None:
+            # an unreadable value (e.g. the UPS briefly "unavailable") isn't new
+            # information: keep the last known state rather than forgetting a cut
+            return
         rt["house"] = off
         if off == was:
             return

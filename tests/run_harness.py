@@ -47,7 +47,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.6", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.7", {"pollMinutes": 5})
 class Trig:
     def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
 for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
@@ -331,3 +331,27 @@ plug._register_house(sub); plug.runtime[80]["house"] = None; plug._house_check(s
 feed([]); ups_set(True)
 print(" house off, unreported:", sub.states["diagnosis"])
 ups_set(False)
+
+
+# ======================================================================
+# 1.00.7: numeric house power (input voltage below a threshold)
+# ======================================================================
+print("\n######## HOUSE POWER BY INPUT VOLTAGE")
+ups2 = Dev(90, "UPS volts", {}, "ups"); ups2.pluginId = "other.plugin"; ups2.states = {"inputVoltage": 243.3}
+indigo.devices[90] = ups2
+vm = Dev(91, "Voltage Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH",
+          "homeLat": "54.978423", "homeLng": "-1.610589", "radius": "0", "units": "miles", "extraPostcodes": "",
+          "includePlanned": False, "distributorId": "27", "useSubstation": False,
+          "houseDevice": "90", "houseState": "inputVoltage", "houseMode": "below", "houseThreshold": "200",
+          "houseOffTurnsOn": True, "idnoContact": ""})
+indigo.devices[91] = vm
+plug.deviceStartComm(vm)
+feed([]); plug._poll_all()
+def volts(v):
+    old = copy.deepcopy(ups2.states); ups2.states["inputVoltage"] = v
+    fired.clear(); plug.deviceUpdated(types.SimpleNamespace(id=90, states=old), ups2)
+    return f"{v!r:>8} V -> housePower {vm.states['housePower']:4}  on {vm.states['onOffState']!s:5}  fired {fired}"
+for v in (243.3, 238.0, 0.0, 202.0, 204.9, 236.0, 199.5, "unavailable", 241.0):
+    print(" ", volts(v))
+print(" menu 'Not set' id:", [i for i in plug.distributorList() if i[1] == "Not set"])
+print(" 'none' describes as:", __import__("networks").describe("none"))

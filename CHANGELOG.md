@@ -2,6 +2,13 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.00.7 (2026-12-14)
+
+**Power Cut Monitor**
+- *House power from a number.* "Mains is off when state" can now be *Is below a number* as well as *Equals a value*, e.g. a UPS's input voltage below 200. Once off, the reading must rise 5 above the threshold to count as back on, so a sagging supply can't flap the device. Use the UPS's *input* voltage, not its output voltage, which the UPS keeps up during a cut.
+- An unreadable house power value (e.g. the UPS briefly reporting "unavailable") no longer clears a power cut in progress. The last known state is kept, so House Power Restored still fires and the history entry closes properly.
+- Fixed the *Supply number starts with* menu. Its "Not set" option used an empty ID, which Indigo rejects ("UI dynamic list function returned illegal ID string"), so the menu fell back to the first operator and logged false warnings. If yours shows 10 without you choosing it, set it again.
+
 ## 1.00.6 (2026-12-14)
 
 - Renamed **UK Gas & Power Grid** (plugin ID `com.durosity.indigoplugin.ukgaspowergrid`), ahead of planned gas network monitoring. It replaces UK Power Grid; see the README for moving across. No functional changes from 1.00.5.
