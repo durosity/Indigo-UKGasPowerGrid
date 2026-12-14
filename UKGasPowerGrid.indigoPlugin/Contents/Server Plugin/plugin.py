@@ -1066,8 +1066,32 @@ class Plugin(indigo.PluginBase):
 
         states += [{"key": "elexonEnabled", "value": bool(elexon)},
                    {"key": "lastUpdate", "value": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}]
+        self._format_grid_states(states)
         dev.updateStatesOnServer(states)
         self._grid_triggers(dev, rt, {s["key"]: s["value"] for s in states})
+
+    @staticmethod
+    def _format_grid_states(states):
+        """Give every numeric state a tidy display value (Indigo otherwise shows
+        float artefacts such as 78.09999999999999)."""
+        pct = set(GRID_FUELS.values()) | {"currentRenewables", "currentFossil"}
+        gw = set(GRID_COUNTRIES.values()) | {"currentDemand", "currentGeneration", "currentTransfers",
+                                             "currentPumpedStorage", "today24hAvgDemand"}
+        gco2 = {"today24hAvgIntensity", "bestWindowAverage", "forecastNextIntensity"}
+        money = {"today24hAvgPrice"}
+        for s in states:
+            v = s.get("value")
+            if "uiValue" in s or isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            k = s["key"]
+            if k in pct:
+                s["value"], s["uiValue"] = round(v, 1), f"{v:.1f}%"
+            elif k in gw:
+                s["value"], s["uiValue"] = round(v, 2), f"{v:.2f} GW"
+            elif k in gco2:
+                s["value"], s["uiValue"] = round(v, 1), f"{v:.0f} gCO2/kWh"
+            elif k in money:
+                s["value"], s["uiValue"] = round(v, 2), f"£{v:.2f}/MWh"
 
     def _grid_triggers(self, dev, rt, new):
         """Edge-triggered: each event fires once when its condition becomes true."""

@@ -7,6 +7,7 @@ Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`
 **Power Cut Monitor**
 - *House power from a number.* "Mains is off when state" can now be *Is below a number* as well as *Equals a value*, e.g. a UPS's input voltage below 200. Once off, the reading must rise 5 above the threshold to count as back on, so a sagging supply can't flap the device. Use the UPS's *input* voltage, not its output voltage, which the UPS keeps up during a cut.
 - An unreadable house power value (e.g. the UPS briefly reporting "unavailable") no longer clears a power cut in progress. The last known state is kept, so House Power Restored still fires and the history entry closes properly.
+- Grid Intensity Monitor numbers now display tidily (e.g. `78.1%`, `0.88 GW`, `£137.18/MWh`) instead of float artefacts like `78.09999999999999`.
 - Fixed the *Supply number starts with* menu. Its "Not set" option used an empty ID, which Indigo rejects ("UI dynamic list function returned illegal ID string"), so the menu fell back to the first operator and logged false warnings. If yours shows 10 without you choosing it, set it again.
 
 ## 1.00.6 (2026-12-14)

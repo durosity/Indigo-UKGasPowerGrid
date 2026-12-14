@@ -21,7 +21,7 @@ Each item is to be checked against live data before building.
 - Confirm the meaning of `isaffected` and planned-work timing during real incidents nearby.
 
 ## Independent networks (IDNOs)
-- GTC: their live incidents search is protected by reCAPTCHA, so it isn't used. Ask GTC/BUUK whether a data feed is available.
+- Not pursued: a live feed from IDNOs such as GTC. Their incident searches are reCAPTCHA-protected, and with house power detection plus the upstream operator's feed, it would mostly confirm what the plugin already knows. The supply number setting covers who to call.
 
 ## Ideas not yet built
 - Live grid frequency (Elexon FREQ, every 15 seconds). Left out because a sample every 5 to 60 minutes isn't meaningful and would bloat history. It would need its own fast poll.
