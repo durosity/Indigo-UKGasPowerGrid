@@ -58,7 +58,9 @@ SW_REFRESH_SECS = 300
 WEATHER_SECS = 15 * 60          # Met Office warnings feed
 TICK_SECS = 60                  # restoration countdown refresh
 UPS_MIN_SAMPLE_SECS = 5 * 60    # watch the charge this long before estimating runtime
-UPS_MIN_DROP = 1.0              # ...and for at least this many % of drop           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
+UPS_MIN_DROP = 1.0              # ...and for at least this many % of drop
+RECHECK_SECS = 5 * 60           # device check: second look after nudging stragglers
+ACTIVE_WINDOW = timedelta(hours=1)   # a device "talks regularly" if heard from in this window before the cut           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -1059,6 +1061,99 @@ class Plugin(indigo.PluginBase):
                                  f"{w.title}  [{precision}]  {w.link}")
 
     # ------------------------------------------------------------------
+    # Device check after power returns
+    # ------------------------------------------------------------------
+    def _device_check_enabled(self, dev):
+        return dev.pluginProps.get("deviceCheck", True) and self._house_config(dev) is not None
+
+    def _device_snapshot(self, dev, rt):
+        """At the start of a cut: which devices were healthy, and which were talking regularly."""
+        if not self._device_check_enabled(dev):
+            return
+        skip = {cfg["id"] for cfg in [self._ups_config(dev)] if cfg}
+        house = self._house_config(dev)
+        if house:
+            skip.add(house[0])
+        ignore = [s.strip().lower() for s in dev.pluginProps.get("deviceCheckIgnore", "").split(",") if s.strip()]
+        now_local = datetime.now()
+        snap = {}
+        for d in indigo.devices.iter():
+            if d.id in skip or getattr(d, "pluginId", "") == self.pluginId or not getattr(d, "enabled", True):
+                continue
+            if any(word in d.name.lower() for word in ignore):
+                continue
+            if getattr(d, "errorState", ""):
+                continue                                   # already unhappy before the cut
+            last = getattr(d, "lastSuccessfulComm", None)
+            active = bool(last and isinstance(last, datetime) and now_local - last <= ACTIVE_WINDOW)
+            snap[d.id] = {"name": d.name, "active": active}
+        rt["dc_snapshot"] = snap
+        rt["dc_due"] = None
+        self.logger.debug(f"{dev.name}: device check snapshot of {len(snap)} devices "
+                          f"({sum(v['active'] for v in snap.values())} talking regularly)")
+
+    def _schedule_device_check(self, dev, rt):
+        if not rt.get("dc_snapshot") or not self._device_check_enabled(dev):
+            return
+        try:
+            mins = max(1, int(dev.pluginProps.get("deviceCheckMinutes", 10) or 10))
+        except (TypeError, ValueError):
+            mins = 10
+        rt.update(dc_due=time.time() + mins * 60, dc_stage="first", dc_restored=datetime.now(), dc_flagged=[])
+        dev.updateStatesOnServer([{"key": "deviceCheckStatus", "value": f"Checking devices {mins} min after power returned"}])
+
+    def _stragglers(self, rt, ids):
+        out = []
+        restored = rt["dc_restored"]
+        for did in ids:
+            info = rt["dc_snapshot"].get(did)
+            try:
+                d = indigo.devices[did]
+            except KeyError:
+                continue
+            if not getattr(d, "enabled", True):
+                continue
+            err = getattr(d, "errorState", "")
+            last = getattr(d, "lastSuccessfulComm", None)
+            silent = info and info["active"] and (not isinstance(last, datetime) or last < restored)
+            if err or silent:
+                out.append((did, d.name, err or "no contact since power returned"))
+        return out
+
+    def _run_device_check(self, dev, rt):
+        retry = dev.pluginProps.get("deviceCheckRetry", True)
+        if rt.get("dc_stage") == "first":
+            flagged = self._stragglers(rt, list(rt["dc_snapshot"]))
+            if flagged and retry:
+                for did, name, _why in flagged:
+                    try:
+                        indigo.device.statusRequest(did)
+                    except Exception:
+                        pass
+                self.logger.info(f"{dev.name}: {len(flagged)} device(s) not back yet; asked them for status, "
+                                 f"checking again in {RECHECK_SECS // 60} min")
+                rt.update(dc_stage="second", dc_due=time.time() + RECHECK_SECS, dc_flagged=[f[0] for f in flagged])
+                return
+            final = flagged
+        else:
+            final = self._stragglers(rt, rt.get("dc_flagged", []))
+        rt["dc_due"] = None
+        total = len(rt["dc_snapshot"])
+        if final:
+            names = ", ".join(n for _, n, _ in final)
+            status = f"{len(final)} of {total} devices not back after the power cut: {names}"
+            self.logger.warning(f"{dev.name}: {status}")
+            for _, name, why in final:
+                self.logger.info(f"   {name}: {why}")
+            self._fire_simple("devicesNotRecovered", dev)
+        else:
+            status = f"All {total} devices back after the power cut"
+            self.logger.info(f"{dev.name}: {status}")
+        dev.updateStatesOnServer([{"key": "devicesNotRecovered", "value": len(final)},
+                                  {"key": "devicesNotRecoveredList", "value": ", ".join(n for _, n, _ in final)},
+                                  {"key": "deviceCheckStatus", "value": status}])
+
+    # ------------------------------------------------------------------
     # UPS runtime against the restoration estimate
     # ------------------------------------------------------------------
     def _ups_config(self, dev_or_id):
@@ -1203,6 +1298,12 @@ class Plugin(indigo.PluginBase):
         return f"{h} hour{'s' if h != 1 else ''}" + (f" {m} minute{'s' if m != 1 else ''}" if m else "")
 
     def _tick_countdowns(self):
+        for dev_id, rt in list(self.runtime.items()):
+            if rt.get("dc_due") and time.time() >= rt["dc_due"]:
+                try:
+                    self._run_device_check(indigo.devices[dev_id], rt)
+                except KeyError:
+                    rt["dc_due"] = None
         for dev_id, rt in list(self.runtime.items()):
             if rt.get("house") and self._ups_config(dev_id):
                 try:
@@ -1575,6 +1676,7 @@ class Plugin(indigo.PluginBase):
                 self._fire_simple("housePowerLost", dev)
                 self._hist_start(dev, now, "house")
                 self.next_poll = 0                     # see if the operator knows yet
+                self._device_snapshot(dev, rt)
             else:
                 open_e = next((e for e in self._hist(dev) if e["end"] is None and e["source"] == "house"), None)
                 dur = ""
@@ -1582,6 +1684,7 @@ class Plugin(indigo.PluginBase):
                     dur = " after " + self._duration((now - datetime.fromisoformat(open_e["start"])).total_seconds())
                 self.logger.info(f"{dev.name}: house power restored{dur}")
                 self._fire_simple("housePowerRestored", dev)
+                self._schedule_device_check(dev, rt)
                 self._hist_end(dev, now)
             self._save_history()
         elif was is None and off:

@@ -339,4 +339,16 @@
 			</Field>
 		</ConfigUI>
 	</Event>
+	<Event id="devicesNotRecovered">
+		<Name>Devices Not Back After Power Cut</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires after the device check if any devices still haven't come back. Their names are in the monitor's devicesNotRecoveredList state.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
 </Events>

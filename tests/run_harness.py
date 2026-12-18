@@ -725,3 +725,57 @@ ups.states.update({"batteryCharge": 95, "batteryRuntime": 9000})
 ups_set(True); fired.clear(); plug._poll_all()
 print(" reported runtime 150 min, ETR 120 min:", um.states["upsStatus"], "| lasts", um.states["upsLastsUntilRestoration"], "| fired", [f for f in fired if f.startswith("ups")])
 ups_set(False)
+
+
+# ======================================================================
+# Device check after power returns
+# ======================================================================
+print("\n######## DEVICE CHECK")
+plug.pluginId = "com.durosity.indigoplugin.ukgaspowergrid"     # as in Indigo
+nudged = []
+indigo.device = types.SimpleNamespace(statusRequest=lambda did: nudged.append(did))
+now_l = datetime.now()
+def house_dev(did, name, err="", last_mins_ago=5, plugin="com.other"):
+    d = Dev(did, name, {}, "thing"); d.pluginId = plugin; d.enabled = True; d.errorState = err
+    d.lastSuccessfulComm = now_l - timedelta(minutes=last_mins_ago) if last_mins_ago is not None else None
+    indigo.devices[did] = d; return d
+for d in list(indigo.devices.values()):          # earlier test devices: our own plugin's, so excluded
+    d.pluginId = getattr(d, "pluginId", plug.pluginId) or plug.pluginId
+ups.pluginId = "other.plugin"; ups.enabled = True; ups.errorState = ""
+lamp   = house_dev(1001, "Lounge Lamp (Z-Wave)")
+plugw  = house_dev(1002, "Office Wi-Fi Plug")
+hub    = house_dev(1003, "Hue Bridge")
+slow   = house_dev(1004, "Garage Sensor")
+idle   = house_dev(1005, "Spare Socket", last_mins_ago=600)        # not heard from in 10 h: not "active"
+broken = house_dev(1006, "Old Broken Thing", err="no ack")           # already unhappy before the cut
+xmas   = house_dev(1007, "Christmas Lights Plug")
+dc = Dev(102, "Check Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "radius": "0", "units": "miles", "extraPostcodes": "", "includePlanned": False, "houseDevice": "50", "houseState": "onBattery",
+         "houseOffValue": "true", "houseMode": "equals", "deviceCheck": True, "deviceCheckMinutes": "10", "deviceCheckRetry": True,
+         "deviceCheckIgnore": "christmas, xmas", "streetWorksRadius": "0", "distributorId": "none", "weatherWarnings": False})
+dc.pluginId = plug.pluginId
+indigo.devices[102] = dc; plug.deviceStartComm(dc)
+plug.triggerStartProcessing(Trig(950, "devicesNotRecovered", {"deviceId": "102"}))
+feed([]); plug._poll_all()
+ups_set(True)
+snap = plug.runtime[102]["dc_snapshot"]
+print(" snapshot:", sorted(v["name"] + ("*" if v["active"] else "") for v in snap.values()), "(* = talking regularly)")
+# during the cut nothing talks; power returns
+ups_set(False)
+rt = plug.runtime[102]
+print(" scheduled:", dc.states["deviceCheckStatus"])
+# 10 minutes later: lamp, hub and ignored xmas plug are back; Wi-Fi plug silent; garage sensor silent; lamp fine
+later = datetime.now() + timedelta(minutes=10)
+for d in (lamp, hub, xmas):
+    d.lastSuccessfulComm = later
+plugw.lastSuccessfulComm = now_l - timedelta(minutes=30)
+slow.lastSuccessfulComm = now_l - timedelta(minutes=30)
+hub.errorState = ""
+lamp.errorState = ""
+zw = house_dev(1008, "Landing Light (Z-Wave)")   # added after the snapshot: not checked
+rt["dc_due"] = time.time() - 1; fired.clear(); log.clear(); plug._tick_countdowns()
+print(" first check -> nudged:", sorted(indigo.devices[i].name for i in nudged), "| stage:", rt.get("dc_stage"))
+slow.lastSuccessfulComm = datetime.now() + timedelta(minutes=15)      # the nudge worked for the garage sensor
+rt["dc_due"] = time.time() - 1; fired.clear(); log.clear(); plug._tick_countdowns()
+print(" second check ->", dc.states["deviceCheckStatus"], "| count", dc.states["devicesNotRecovered"], "| fired", [f for f in fired if f.startswith("devices")])
+print("   log:", [m for l, m in log if l in ("warning", "info")])

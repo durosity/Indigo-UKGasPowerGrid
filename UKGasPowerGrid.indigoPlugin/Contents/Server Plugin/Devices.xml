@@ -411,6 +411,21 @@
 			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
 				<Label>House power off turns device on:</Label>
 			</Field>
+			<Field id="deviceCheck" type="checkbox" defaultValue="true">
+				<Label>Check devices after power returns:</Label>
+			</Field>
+			<Field id="deviceCheckMinutes" type="textfield" defaultValue="10">
+				<Label>Check after (minutes):</Label>
+			</Field>
+			<Field id="deviceCheckRetry" type="checkbox" defaultValue="true">
+				<Label>Nudge stragglers (status request):</Label>
+			</Field>
+			<Field id="deviceCheckIgnore" type="textfield" defaultValue="">
+				<Label>Ignore devices named:</Label>
+			</Field>
+			<Field id="deviceCheckNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Needs house power detection. When the power goes, the plugin notes which devices were healthy and talking regularly; after it returns it lists any that have an error or haven't been heard from since. Comma-separated words in "Ignore" skip devices whose names contain them.</Label>
+			</Field>
 			<Field id="sepUps" type="separator"/>
 			<Field id="upsDevice" type="menu" defaultValue="none">
 				<Label>UPS:</Label>
@@ -667,6 +682,21 @@
 				<ValueType>String</ValueType>
 				<TriggerLabel>UPS Status</TriggerLabel>
 				<ControlPageLabel>UPS</ControlPageLabel>
+			</State>
+			<State id="devicesNotRecovered">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Devices Not Back After Power Cut</TriggerLabel>
+				<ControlPageLabel>Devices Not Back</ControlPageLabel>
+			</State>
+			<State id="devicesNotRecoveredList">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Devices Not Back (names)</TriggerLabel>
+				<ControlPageLabel>Not Back</ControlPageLabel>
+			</State>
+			<State id="deviceCheckStatus">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Device Check Result</TriggerLabel>
+				<ControlPageLabel>Device Check</ControlPageLabel>
 			</State>
 			<State id="housePower">
 				<ValueType>String</ValueType>
