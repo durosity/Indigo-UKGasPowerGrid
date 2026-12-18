@@ -1,13 +1,12 @@
 # UK Gas & Power Grid for Indigo
 
-Live data about the electricity grid where you live, in [Indigo](https://www.indigodomo.com):
+Live data about the electricity and gas networks where you live, in [Indigo](https://www.indigodomo.com):
 
 - **Grid Intensity Monitor**: regional carbon intensity, generation mix, the intensity forecast, plus Elexon system price, demand, generation and interconnector flows. Use it to run appliances, EV charging or heating when the grid is cleanest or cheapest.
 - **Power Cut Monitor**: live power cuts and planned work near your home, from your network operator's open data, with triggers for when the power goes off and comes back.
+- **Gas Works Monitor**: gas incidents, emergency repairs and planned works near your home.
 
-No accounts or API keys are needed.
-
-UK Gas & Power Grid replaces the **UK Power Grid** and **Grid Intensity** plugins. See [Moving from an earlier plugin](#moving-from-an-earlier-plugin). Gas network monitoring is planned; see [ROADMAP.md](ROADMAP.md).
+UK Gas & Power Grid replaces the **UK Power Grid** and **Grid Intensity** plugins. See [Moving from an earlier plugin](#moving-from-an-earlier-plugin).
 
 ## Grid Intensity Monitor
 
