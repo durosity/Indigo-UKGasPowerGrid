@@ -48,7 +48,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.02.1", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.02.2", {"pollMinutes": 5})
 from streetworks import StreetWorksStore as _SWS
 plug.sw = _SWS("/nonexistent/streetworks.db")   # never the real store in tests
 plug.weather.update(ok=True, warnings=[], next=float("inf"))   # no live Met Office calls in tests
@@ -852,3 +852,10 @@ kept = plug._apply_sections(dict(existing, sectionHouse=True, sectionUps=False, 
 print(" sections left on keep:", {k: kept[k] for k in ("houseDevice", "calendarName")})
 g, _ = plug.getDeviceConfigUiValues({"reminderList": "Household"}, "gasWorksMonitor", 2)
 print(" gas monitor with a reminder list opens calendar section:", g["sectionCalendar"])
+print("\n######## UPS DEVICE CHOSEN")
+v = plug.upsDeviceChanged({"upsDevice": "50", "upsChargeState": "", "upsRuntimeState": ""})
+print(" UPS with batteryCharge + batteryRuntime ->", v["upsChargeState"], "/", v["upsRuntimeState"])
+nut = Dev(1100, "Other UPS", {}, "ups"); nut.states = {"charge_pct": 80, "load": 12}; indigo.devices[1100] = nut
+v = plug.upsDeviceChanged({"upsDevice": "1100"})
+print(" UPS without runtime ->", v["upsChargeState"], "/", v["upsRuntimeState"])
+print(" charge list now offers:", [k for k, _ in plug.upsStateList(valuesDict={"upsDevice": "1100"})])

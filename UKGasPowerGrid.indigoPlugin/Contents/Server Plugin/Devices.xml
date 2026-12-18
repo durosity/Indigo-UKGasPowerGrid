@@ -430,6 +430,7 @@
 			<Field id="upsDevice" type="menu" defaultValue="none" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>UPS:</Label>
 				<List class="self" method="houseDeviceList" dynamicReload="true"/>
+				<CallbackMethod>upsDeviceChanged</CallbackMethod>
 			</Field>
 			<Field id="upsChargeState" type="menu" defaultValue="batteryCharge" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Charge state (%):</Label>

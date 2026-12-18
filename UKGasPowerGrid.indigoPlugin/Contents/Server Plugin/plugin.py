@@ -357,6 +357,22 @@ class Plugin(indigo.PluginBase):
             items = [("none", "None - estimate from the charge")] + items
         return items
 
+    def upsDeviceChanged(self, valuesDict, typeId="", devId=0):
+        """Refresh the UPS state menus and pick sensible defaults for the chosen device."""
+        try:
+            states = indigo.devices[int(valuesDict.get("upsDevice"))].states
+        except (KeyError, TypeError, ValueError):
+            return valuesDict
+        names = [k for k in states if not k.endswith(".ui")]
+        if "batteryCharge" in names:
+            valuesDict["upsChargeState"] = "batteryCharge"
+        else:
+            guess = [k for k in names if "charge" in k.lower()] or names[:1]
+            valuesDict["upsChargeState"] = guess[0] if guess else ""
+        runtime = [k for k in names if "runtime" in k.lower()]
+        valuesDict["upsRuntimeState"] = runtime[0] if runtime else "none"
+        return valuesDict
+
     def houseDeviceChanged(self, valuesDict, typeId="", devId=0):
         valuesDict["houseState"] = ""
         return valuesDict

@@ -2,6 +2,10 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.02.2 (2026-12-18)
+
+- Fixed: the UPS *Charge state* and *Runtime state* menus didn't fill in after choosing a UPS. Choosing one now lists its states and picks sensible defaults (`batteryCharge` if it has it, and its runtime state if it reports one, otherwise "estimate from the charge").
+
 ## 1.02.1 (2026-12-18)
 
 - **Tidier settings.** The Power Cut Monitor's optional features are now in sections that open with a tick: *House power detection* (including the device check), *UPS runtime*, *Calendar & reminders*, and *Weather warnings & street works*. A new monitor shows 8 settings instead of 34. Sections already in use open automatically, and switching a section off switches that feature off. The Gas Works Monitor's calendar settings work the same way.
