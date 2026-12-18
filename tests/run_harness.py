@@ -568,3 +568,37 @@ noshape_lv = dict(live); noshape_lv.pop("geo_shape")
 show("no outline, LV, home in sector SY23 4", _W("SY234AB", outside[0], outside[1], 0.0), _neo(spen, noshape_lv))
 show("no outline, HV, home in sector SY23 4", _W("SY234AB", outside[0], outside[1], 0.0), _neo(spen, dict(noshape_lv, voltage="HV")))
 show("no outline, HV, home in another sector", _W("SY245AB", outside[0], outside[1], 0.0), _neo(spen, dict(noshape_lv, voltage="HV")))
+
+
+# ======================================================================
+# Electricity North West (real records from its Open datasets)
+# ======================================================================
+print("\n######## ELECTRICITY NORTH WEST")
+enw = _P["electricityNorthWest"]
+soon = (datetime.now(timezone.utc) + timedelta(hours=3)).isoformat()
+LIVE = [
+    {"geo_point_2d": {"lon": -2.0991873678, "lat": 53.5837341328}, "geo_shape": {"type": "Feature", "geometry": {"coordinates": [-2.0991873678, 53.5837341328], "type": "Point"}, "properties": {}},
+     "incident_num": "INC 149016955", "incident_type": "Underground Main", "outage_time": "2026-12-17T14:01:47+00:00", "customers_affected": 52, "customers_off_supply": 47,
+     "incident_status": "Dispatched", "estimated_restoration_time": "2026-12-18T18:00:00+00:00", "local_authority_name": "Oldham District", "county_name": "Greater Manchester"},
+    {"geo_point_2d": {"lon": -3.0512010858, "lat": 54.3762116969}, "geo_shape": {"type": "Feature", "geometry": {"coordinates": [-3.0512010858, 54.3762116969], "type": "Point"}, "properties": {}},
+     "incident_num": "INC 149016988", "incident_type": "Underground Main", "outage_time": "2026-12-18T16:10:46+00:00", "customers_affected": 7, "customers_off_supply": 6,
+     "incident_status": "Dispatched", "estimated_restoration_time": soon, "local_authority_name": "Westmorland and Furness", "county_name": "Cumbria"},
+]
+BIG = dict(LIVE[1], incident_num="INC 9", customers_off_supply=612, customers_affected=640)
+PSI = [{"cifms_no": "09658N2026", "outage_date": date.today().isoformat(), "outage_end_date": date.today().isoformat(),
+        "geo_point_2d": {"lon": -3.33137354928949, "lat": 54.65878485734959},
+        "geo_shape": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-3.3156, 54.6578], [-3.3389, 54.6623], [-3.3399, 54.6622],
+                      [-3.3415, 54.6609], [-3.3382, 54.6563], [-3.3273, 54.6568], [-3.3156, 54.6576], [-3.3156, 54.6578]]]}}},
+       {"cifms_no": "FUTURE1", "outage_date": (date.today() + timedelta(days=9)).isoformat(), "outage_end_date": (date.today() + timedelta(days=9)).isoformat(),
+        "geo_point_2d": {"lon": -3.33137354928949, "lat": 54.65878485734959},
+        "geo_shape": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-3.3156, 54.6578], [-3.3389, 54.6623], [-3.3415, 54.6609], [-3.3382, 54.6563], [-3.3156, 54.6578]]]}}}]
+incs = enw.parse(LIVE + [BIG], PSI)
+for i in incs:
+    print(f"  {i.reference:14} {i.nature[:34]:34} planned={i.planned!s:5} voltage={i.voltage or '-':3} customers={i.customers:3}"
+          f" off={any(p.affected for p in i.points)!s:5} outlines={len(i.areas)} etr={i.etr:%d %b %H:%M}")
+inside_psi = (54.6590, -3.3300)
+for label, w in (("home inside today's planned area", _W("CA999ZZ", inside_psi[0], inside_psi[1], 0.0)),
+                 ("home 0.3 mi from small Cumbria fault, radius 1 mi", _W("LA999ZZ", 54.3800, -3.0480, 1.609)),
+                 ("home 0.3 mi from 612-customer fault, radius 1 mi", _W("LA999ZZ", 54.3800, -3.0480, 1.609))):
+    pool = [i for i in incs if i.reference != ("INC 149016988" if "612" in label else "INC 9")]
+    print(f"  {label:48} -> {[(m.incident.reference, m.state, m.matched_by, m.counts) for m in _match(pool, w, datetime.now(timezone.utc))]}")

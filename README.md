@@ -60,10 +60,17 @@ Covers **every regional electricity network in Great Britain**. *Automatic* pick
 | UK Power Networks | London, East of England, South East | 10, 12, 19 | No |
 | National Grid | East and West Midlands, South Wales, South West | 11, 14, 21, 22 | No |
 | SSEN | North of Scotland, Southern England | 17, 20 | No |
-| Electricity North West | Greater Manchester, Lancashire, Cumbria | 16 | Yes, free |
+| Electricity North West | Greater Manchester, Lancashire, Cumbria | 16 | Yes, free (log in first) |
 | SP Energy Networks | Merseyside, Cheshire, North Wales, central and southern Scotland | 13, 18 | Yes, free |
 
 Keys are set in the plugin settings, with instructions next to each field. Northern Ireland (NIE Networks) isn't covered.
+
+What each operator publishes differs, and the plugin uses whatever is available:
+
+- **Affected-area outlines** (SP Energy Networks; Electricity North West's planned work): if your home is inside one, you're affected, whatever the postcode or distance.
+- **Postcodes** (most operators): an exact match with your postcode or a watched one counts.
+- **Voltage** (most operators): high-voltage faults within your radius count; low-voltage ones elsewhere show as *nearby*.
+- **Electricity North West's live faults** give only a map point and customer count, so a fault with 250 or more customers off is treated as high-voltage scale. Its planned work is published by day, without times.
 
 The device is a sensor, so it works with HomeKit bridges. It turns on for unplanned power cuts affecting your area, and optionally for planned work too.
 

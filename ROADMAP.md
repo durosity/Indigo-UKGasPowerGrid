@@ -7,7 +7,7 @@
 
 ## Power cuts: nationwide coverage
 - All 14 regional networks in Great Britain shipped in 1.00.9.
-- Confirm the Electricity North West and SP Energy Networks parsers against real records once someone with a key can test. SP Energy Networks' dataset has a "dno" column, so it may hold every operator's outages in the national format; worth checking.
+- Electricity North West and SP Energy Networks confirmed against real records (Dec 2026). SP Energy Networks' dataset holds only its own outages. Electricity North West's richer national-format dataset is restricted to government bodies and utilities; if that ever opens up, switch to it for postcodes and voltage.
 - UK Power Networks' live feed has no voltage for some incidents (planned work, and faults not yet in its national dataset). These count only by postcode or substation.
 - Northern Ireland (NIE Networks): check whether its power cut map has a usable feed.
 - Substation matching is Northern Powergrid-only for now. UK Power Networks and SSEN publish network detail that could support it.

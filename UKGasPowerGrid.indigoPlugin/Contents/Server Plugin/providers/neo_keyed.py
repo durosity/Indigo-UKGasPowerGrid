@@ -1,5 +1,5 @@
 """
-Electricity North West and SP Energy Networks, which publish the industry's
+SP Energy Networks, which publishes the industry's
 National Energy Outage (NEO) format on Opendatasoft portals that need a free
 account's API key.
 
@@ -95,16 +95,6 @@ class _KeyedNEO(Provider):
             if inc:
                 out.append(inc)
         return out
-
-
-class ElectricityNorthWest(_KeyedNEO):
-    id = "electricityNorthWest"
-    name = "Electricity North West"
-    region = "Greater Manchester, Lancashire and Cumbria"
-    attribution = "Electricity North West (SP Energy Networks) Open Data Portal"
-    portal = "electricitynorthwest"
-    dataset = "sp-enw-live-neop"
-    key_pref = "enwlApiKey"
 
 
 class SPEnergyNetworks(_KeyedNEO):

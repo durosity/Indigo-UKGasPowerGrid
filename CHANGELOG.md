@@ -6,6 +6,15 @@ Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`
 
 Combines 1.00.8 (Gas Works Monitor) and 1.00.9 (all of Great Britain), plus:
 
+**Electricity North West and SP Energy Networks confirmed against real data**
+- **SP Energy Networks:** status, planned flag, voltage, postcode sectors and affected-area outlines all confirmed. Unplanned records left "Awaiting" more than 12 hours past their restoration estimate are treated as stale, because some are never closed.
+- **Electricity North West:** its national-format dataset is restricted to government bodies and utilities, so the plugin now uses its two *Open* datasets (Live Incidents and Future Planned Supply Interruptions), which a free key can read. Live faults give a map point but no postcodes or voltage. As an approximation, faults with 250 or more customers off are treated as high-voltage scale. Planned work publishes whole days, not times.
+
+**"Inside the affected area" matching**
+- Where an operator publishes outlines of affected areas (SP Energy Networks for faults and planned work, Electricity North West for planned work), a monitor whose home is inside one counts as affected, whatever the postcode or radius. `matchedBy` reads "Inside the affected area".
+- Published postcode *sectors* (e.g. "SY21 0") match homes in that sector: high-voltage faults count, low-voltage ones show as nearby.
+
+
 **Street works from DfT Street Manager** (optional, England)
 - A separate receiver (`streetworks-receiver/`, with setup instructions) takes Street Manager's open data and keeps the latest state of every gas and electricity works permit.
 - **Gas Works Monitor:** adds every gas network's permits near you, with exact positions and dates, alongside Northern Gas Networks' posts. This includes independent networks such as GTC. New state `nearestSource` says where each item came from.
