@@ -1869,7 +1869,7 @@ class Plugin(indigo.PluginBase):
                     {"key": "lastPowerCutDuration", "value": ""},
                     {"key": "lastPowerCutMinutes", "value": 0},
                     {"key": "lastPowerCutReference", "value": ""},
-                    {"key": "powerCutsLast12Months", "value": 0}]
+                    {"key": "powerCutsLast12Months", "value": 0}] + self._reliability_states(dev)
         last = max(entries, key=lambda e: e["start"])
         start = datetime.fromisoformat(last["start"])
         end = datetime.fromisoformat(last["end"]) if last["end"] else None
@@ -1879,7 +1879,57 @@ class Plugin(indigo.PluginBase):
                  "value": self._duration(secs) + ("" if end else " so far")},
                 {"key": "lastPowerCutMinutes", "value": int(secs // 60)},
                 {"key": "lastPowerCutReference", "value": ", ".join(last["refs"])},
-                {"key": "powerCutsLast12Months", "value": len(entries)}]
+                {"key": "powerCutsLast12Months", "value": len(entries)}] + self._reliability_states(dev)
+
+    def _reliability(self, dev):
+        """Totals from the recorded history: this calendar year and the last 12 months."""
+        now = datetime.now(timezone.utc)
+        year_start = datetime(now.astimezone().year, 1, 1).astimezone()
+        year_ago = now - timedelta(days=365)
+        def span(entries, since):
+            mins, longest, count = 0, 0, 0
+            for e in entries:
+                start = datetime.fromisoformat(e["start"])
+                end = datetime.fromisoformat(e["end"]) if e["end"] else now
+                if end <= since:
+                    continue
+                m = max(0, (end - max(start, since)).total_seconds() / 60)
+                mins += m
+                longest = max(longest, m)
+                count += 1
+            return {"count": count, "minutes": int(mins), "longest": int(longest),
+                    "average": int(mins / count) if count else 0}
+        hist = self._hist(dev)
+        return span(hist, year_start), span(hist, year_ago)
+
+    def _reliability_states(self, dev):
+        year, last12 = self._reliability(dev)
+        avail = 100.0 - last12["minutes"] / (365 * 24 * 60) * 100
+        return [{"key": "powerCutsThisYear", "value": year["count"]},
+                {"key": "minutesOffThisYear", "value": year["minutes"]},
+                {"key": "minutesOffLast12Months", "value": last12["minutes"], "uiValue": self._duration(last12["minutes"] * 60)},
+                {"key": "longestPowerCutMinutes", "value": last12["longest"], "uiValue": self._duration(last12["longest"] * 60)},
+                {"key": "averagePowerCutMinutes", "value": last12["average"]},
+                {"key": "supplyAvailability", "value": round(avail, 4), "uiValue": f"{avail:.3f}%"}]
+
+    def menuReliabilityReport(self):
+        monitors = [indigo.devices[i] for i in list(self.runtime) if i in indigo.devices]
+        if not monitors:
+            self.logger.info("No power cut monitors set up yet")
+            return
+        for dev in monitors:
+            year, last12 = self._reliability(dev)
+            src = "house power" if self._house_config(dev) else "operator-reported cuts at your address"
+            self.logger.info(f"{dev.name} reliability (from {src}):")
+            self.logger.info(f"   this year: {year['count']} power cut(s), {self._duration(year['minutes'] * 60)} without power")
+            self.logger.info(f"   last 12 months: {last12['count']} power cut(s), {self._duration(last12['minutes'] * 60)} in total, "
+                             f"longest {self._duration(last12['longest'] * 60)}, average {self._duration(last12['average'] * 60)}, "
+                             f"supply available {100.0 - last12['minutes'] / (365 * 24 * 60) * 100:.3f}% of the time")
+            for e in sorted(self._hist(dev), key=lambda e: e["start"], reverse=True)[:10]:
+                start = datetime.fromisoformat(e["start"])
+                end = datetime.fromisoformat(e["end"]) if e["end"] else None
+                dur = self._duration(((end or datetime.now(timezone.utc)) - start).total_seconds()) + ("" if end else " so far")
+                self.logger.info(f"     {self._when(start):>18}  {dur:>10}  {', '.join(e['refs'])}")
 
     def _fire(self, event_id, dev, planned):
         for trigger in list(self.triggers.values()):

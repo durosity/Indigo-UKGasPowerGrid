@@ -711,6 +711,36 @@
 				<TriggerLabel>Device Check Result</TriggerLabel>
 				<ControlPageLabel>Device Check</ControlPageLabel>
 			</State>
+			<State id="powerCutsThisYear">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Power Cuts This Year</TriggerLabel>
+				<ControlPageLabel>Cuts This Year</ControlPageLabel>
+			</State>
+			<State id="minutesOffThisYear">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Minutes Without Power This Year</TriggerLabel>
+				<ControlPageLabel>Minutes Off (year)</ControlPageLabel>
+			</State>
+			<State id="minutesOffLast12Months">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Minutes Without Power (12 months)</TriggerLabel>
+				<ControlPageLabel>Minutes Off (12 months)</ControlPageLabel>
+			</State>
+			<State id="longestPowerCutMinutes">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Longest Power Cut (minutes, 12 months)</TriggerLabel>
+				<ControlPageLabel>Longest Cut</ControlPageLabel>
+			</State>
+			<State id="averagePowerCutMinutes">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Average Power Cut (minutes, 12 months)</TriggerLabel>
+				<ControlPageLabel>Average Cut</ControlPageLabel>
+			</State>
+			<State id="supplyAvailability">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Supply Availability % (12 months)</TriggerLabel>
+				<ControlPageLabel>Availability</ControlPageLabel>
+			</State>
 			<State id="housePower">
 				<ValueType>String</ValueType>
 				<TriggerLabel>House Power (on/off)</TriggerLabel>

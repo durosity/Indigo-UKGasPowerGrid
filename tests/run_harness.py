@@ -816,3 +816,20 @@ gm.pluginProps.update({"calendarName": "Home", "reminderList": ""})
 plug.sw = StreetWorksStore(swdb)
 cal_calls.clear(); plug._poll_gas(fetch=False)
 print("  gas planned works:", [(a, pr["eventName"], pr["allDay"], pr["startDate"], pr["endDate"]) for a, pr in cal_calls])
+
+# ======================================================================
+# Reliability report
+# ======================================================================
+print("\n######## RELIABILITY")
+nowu = datetime.now(timezone.utc)
+plug.history[str(um.id)] = [
+    {"start": (nowu - timedelta(days=400)).isoformat(), "end": (nowu - timedelta(days=400) + timedelta(hours=9)).isoformat(), "source": "house", "refs": ["OLD"]},
+    {"start": (nowu - timedelta(days=200)).isoformat(), "end": (nowu - timedelta(days=200) + timedelta(minutes=95)).isoformat(), "source": "house", "refs": ["INCD-1"]},
+    {"start": (nowu - timedelta(days=20)).isoformat(), "end": (nowu - timedelta(days=20) + timedelta(minutes=25)).isoformat(), "source": "house", "refs": []},
+    {"start": (nowu - timedelta(hours=2)).isoformat(), "end": (nowu - timedelta(hours=1, minutes=20)).isoformat(), "source": "house", "refs": ["INCD-2"]},
+]
+sv = {s["key"]: s.get("uiValue", s["value"]) for s in plug._history_states(um)}
+print(" ", {k: sv[k] for k in ("lastPowerCut", "lastPowerCutDuration", "powerCutsLast12Months", "powerCutsThisYear",
+                               "minutesOffThisYear", "minutesOffLast12Months", "longestPowerCutMinutes", "averagePowerCutMinutes", "supplyAvailability")})
+log.clear(); plug.menuReliabilityReport()
+print("\n".join("  " + m for l, m in log if l == "info" and ("UPS Monitor" in m or m.startswith("   ") or m.startswith("     ")))[:1400])
