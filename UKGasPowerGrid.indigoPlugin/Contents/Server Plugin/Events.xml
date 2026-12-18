@@ -255,4 +255,64 @@
 			</Field>
 		</ConfigUI>
 	</Event>
+	<Event id="weatherWarningIssued">
+		<Name>Met Office Warning Issued</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="minLevel" type="menu" defaultValue="1">
+				<Label>At least:</Label>
+				<List>
+					<Option value="1">Yellow</Option>
+					<Option value="2">Amber</Option>
+					<Option value="3">Red</Option>
+				</List>
+			</Field>
+			<Field id="hazard" type="menu" defaultValue="any">
+				<Label>Hazard:</Label>
+				<List>
+					<Option value="any">Any</Option>
+					<Option value="wind">Wind</Option>
+					<Option value="rain">Rain</Option>
+					<Option value="snow">Snow</Option>
+					<Option value="ice">Ice</Option>
+					<Option value="thunderstorm">Thunderstorm</Option>
+					<Option value="fog">Fog</Option>
+					<Option value="extreme heat">Extreme heat</Option>
+				</List>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="weatherWarningStarted">
+		<Name>Met Office Warning Comes Into Force</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="minLevel" type="menu" defaultValue="1">
+				<Label>At least:</Label>
+				<List>
+					<Option value="1">Yellow</Option>
+					<Option value="2">Amber</Option>
+					<Option value="3">Red</Option>
+				</List>
+			</Field>
+			<Field id="hazard" type="menu" defaultValue="any">
+				<Label>Hazard:</Label>
+				<List>
+					<Option value="any">Any</Option>
+					<Option value="wind">Wind</Option>
+					<Option value="rain">Rain</Option>
+					<Option value="snow">Snow</Option>
+					<Option value="ice">Ice</Option>
+					<Option value="thunderstorm">Thunderstorm</Option>
+					<Option value="fog">Fog</Option>
+					<Option value="extreme heat">Extreme heat</Option>
+				</List>
+			</Field>
+		</ConfigUI>
+	</Event>
 </Events>

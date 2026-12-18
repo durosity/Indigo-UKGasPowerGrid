@@ -30,6 +30,7 @@ import requests
 
 from grid_data import GridData, GridDataError, best_window, outward_code
 import gas_ngn
+import weather
 from streetworks import DEFAULT_PATH as SW_DEFAULT_PATH, StreetWorksStore
 from geocode import Geocoder
 from networks import describe as describe_network, menu_items as network_menu_items
@@ -53,7 +54,8 @@ SQL_IGNORE = {
     "gasWorksMonitor": "lastUpdate",
 }
 GAS_POLL_MIN_DEFAULT = 30
-SW_REFRESH_SECS = 300           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
+SW_REFRESH_SECS = 300
+WEATHER_SECS = 15 * 60          # Met Office warnings feed           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -101,6 +103,8 @@ class Plugin(indigo.PluginBase):
         self.gas_coords = {}    # NGN post id -> {"lat","lng","precision"} or None
         self.next_gas_poll = 0
         self.next_sw_refresh = 0
+        self.weather = {"warnings": [], "ok": False, "next": 0, "fails": 0, "logged": False}
+        self.districts = {}     # power monitor dev.id -> council area (postcodes.io admin_district)
         self.sw = StreetWorksStore(pluginPrefs.get("streetworksDb", SW_DEFAULT_PATH))
         try:
             geo_cache = json.loads(pluginPrefs.get("geoCache", "{}") or "{}")
@@ -350,6 +354,7 @@ class Plugin(indigo.PluginBase):
                 valuesDict["homeLat"] = str(found["latitude"])
                 valuesDict["homeLng"] = str(found["longitude"])
                 valuesDict["homePostcode"] = pretty_postcode(home)
+                valuesDict["homeDistrict"] = found.get("admin_district") or ""
                 region = found.get("region") or ""
                 if pid == "northernPowergrid" and region not in NPG_REGIONS:
                     self.logger.warning(
@@ -444,6 +449,8 @@ class Plugin(indigo.PluginBase):
         monitors = list(self._monitors())
         if not monitors:
             return
+        if time.time() >= self.weather["next"] and any(d.pluginProps.get("weatherWarnings", True) for d in monitors):
+            self._fetch_weather()
         for pid in {self._provider_id(d.pluginProps) for d in monitors}:
             if pid in PROVIDERS:
                 self._fetch(PROVIDERS[pid])
@@ -574,6 +581,7 @@ class Plugin(indigo.PluginBase):
         states += self._house_states(dev, house, off + planned_off, provider)
         states += self._network_states(dev, rt)
         states += self._electric_works_states(dev, rt)
+        states += self._weather_states(dev, rt)
 
         self._handle_events(dev, rt, off + planned_off, upcoming, now)
         states += self._history_states(dev)
@@ -1013,6 +1021,89 @@ class Plugin(indigo.PluginBase):
                 _, d = self._distance_for(dev, km)
                 self.logger.info(f"   {w.kind:9} {state:8} {d:>8}  {self._day(w.start)} to {self._day(w.end)}  "
                                  f"{w.title}  [{precision}]  {w.link}")
+
+    # ------------------------------------------------------------------
+    # Met Office weather warnings
+    # ------------------------------------------------------------------
+    def _fetch_weather(self):
+        w = self.weather
+        w["next"] = time.time() + WEATHER_SECS
+        try:
+            w["warnings"] = weather.fetch(self.session)
+            w["ok"] = True
+            if w["logged"]:
+                self.logger.info("Met Office warnings feed is back")
+            w.update(fails=0, logged=False)
+        except Exception as exc:
+            w["fails"] += 1
+            if w["fails"] >= FAILS_BEFORE_ERROR and not w["logged"]:
+                self.logger.warning(f"Met Office warnings unavailable ({exc.__class__.__name__}); will keep trying")
+                w["logged"] = True
+
+    def _district(self, dev):
+        """The monitor's council area, e.g. 'Newcastle upon Tyne' (looked up once)."""
+        d = dev.pluginProps.get("homeDistrict") or self.districts.get(dev.id)
+        if d:
+            return d
+        found = self._lookup_postcode(normalise_postcode(dev.pluginProps.get("homePostcode", "")))
+        if found:
+            d = found.get("admin_district") or ""
+            self.districts[dev.id] = d
+        return d or ""
+
+    def _weather_states(self, dev, rt):
+        blank = [{"key": "weatherWarning", "value": False}, {"key": "weatherWarningActive", "value": False},
+                 {"key": "weatherWarningLevel", "value": ""}, {"key": "weatherWarningTypes", "value": ""},
+                 {"key": "weatherWarningStart", "value": ""}, {"key": "weatherWarningEnd", "value": ""},
+                 {"key": "weatherWarningSummary", "value": "None"}]
+        if not dev.pluginProps.get("weatherWarnings", True) or not self.weather["ok"]:
+            return blank if self.weather["ok"] or not dev.pluginProps.get("weatherWarnings", True) else []
+        district = self._district(dev)
+        now = datetime.now(timezone.utc)
+        mine = [w for w in self.weather["warnings"] if w.covers(district) and (w.end is None or w.end > now)]
+        mine.sort(key=lambda w: (-(w.start is None or w.start <= now), -w.rank, w.start or now))
+        self._weather_events(dev, rt, mine, now)
+        if not mine:
+            return blank
+        w = mine[0]
+        active = w.start is None or w.start <= now
+        hazards = " and ".join(w.types)
+        when = f"until {self._when(w.end)}" if active else f"from {self._when(w.start)} to {self._when(w.end)}"
+        summary = f"{w.level} warning of {hazards} {when}" + (f" (+{len(mine) - 1} more)" if len(mine) > 1 else "")
+        return [{"key": "weatherWarning", "value": True}, {"key": "weatherWarningActive", "value": active},
+                {"key": "weatherWarningLevel", "value": w.level}, {"key": "weatherWarningTypes", "value": ", ".join(w.types)},
+                {"key": "weatherWarningStart", "value": self._when(w.start)}, {"key": "weatherWarningEnd", "value": self._when(w.end)},
+                {"key": "weatherWarningSummary", "value": summary}]
+
+    def _weather_events(self, dev, rt, mine, now):
+        if rt is None:
+            return
+        issued = {w.id for w in mine}
+        active = {w.id for w in mine if w.start is None or w.start <= now}
+        if rt.get("wx_seen") is None:
+            rt["wx_seen"], rt["wx_active"] = issued, active
+            return
+        for w in mine:
+            for kind, seen in (("weatherWarningIssued", rt["wx_seen"]), ("weatherWarningStarted", rt["wx_active"])):
+                if w.id in seen or (kind == "weatherWarningStarted" and w.id not in active):
+                    continue
+                if kind == "weatherWarningIssued":
+                    self.logger.info(f"{dev.name}: Met Office {w.level.lower()} warning of {' and '.join(w.types)} "
+                                     f"for {self._when(w.start)} to {self._when(w.end)}")
+                for trigger in list(self.triggers.values()):
+                    if trigger.pluginTypeId != kind:
+                        continue
+                    tp = trigger.pluginProps
+                    if tp.get("deviceId", "any") not in ("any", str(dev.id)):
+                        continue
+                    if w.rank < int(tp.get("minLevel", 1) or 1):
+                        continue
+                    hazard = tp.get("hazard", "any")
+                    if hazard != "any" and hazard not in w.types:
+                        continue
+                    indigo.trigger.execute(trigger)
+        rt["wx_seen"] = rt["wx_seen"] | issued
+        rt["wx_active"] = rt["wx_active"] | active
 
     # ------------------------------------------------------------------
     # Electricity street works (Street Manager store)

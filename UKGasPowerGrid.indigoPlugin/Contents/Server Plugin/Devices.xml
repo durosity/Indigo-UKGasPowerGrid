@@ -362,6 +362,13 @@
 			<Field id="substationNote" type="label" fontSize="small" fontColor="darkgray">
 				<Label>Uses Northern Powergrid's network map to find the substation serving your home. Any fault in that substation's area counts, as does a high-voltage fault fed from the same upstream site. Needs a free Northern Powergrid API key in the plugin settings; without one, postcode and radius matching are used.</Label>
 			</Field>
+			<Field id="homeDistrict" type="textfield" defaultValue="" hidden="true"/>
+			<Field id="weatherWarnings" type="checkbox" defaultValue="true">
+				<Label>Met Office weather warnings:</Label>
+			</Field>
+			<Field id="weatherNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Warnings that name your council area (from your postcode). Storms are when most power cuts happen, so a warning is a good cue to charge devices and check the UPS.</Label>
+			</Field>
 			<Field id="streetWorksRadius" type="textfield" defaultValue="0.5">
 				<Label>Electricity street works within:</Label>
 			</Field>
@@ -561,6 +568,41 @@
 				<ValueType>String</ValueType>
 				<TriggerLabel>Electricity Street Works List</TriggerLabel>
 				<ControlPageLabel>Works List</ControlPageLabel>
+			</State>
+			<State id="weatherWarning">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Met Office Warning (in force or coming)</TriggerLabel>
+				<ControlPageLabel>Weather Warning</ControlPageLabel>
+			</State>
+			<State id="weatherWarningActive">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Met Office Warning In Force Now</TriggerLabel>
+				<ControlPageLabel>Warning In Force</ControlPageLabel>
+			</State>
+			<State id="weatherWarningLevel">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Weather Warning Level</TriggerLabel>
+				<ControlPageLabel>Warning Level</ControlPageLabel>
+			</State>
+			<State id="weatherWarningTypes">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Weather Warning Hazards</TriggerLabel>
+				<ControlPageLabel>Hazards</ControlPageLabel>
+			</State>
+			<State id="weatherWarningStart">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Weather Warning Start</TriggerLabel>
+				<ControlPageLabel>Warning Start</ControlPageLabel>
+			</State>
+			<State id="weatherWarningEnd">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Weather Warning End</TriggerLabel>
+				<ControlPageLabel>Warning End</ControlPageLabel>
+			</State>
+			<State id="weatherWarningSummary">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Weather Warning Summary</TriggerLabel>
+				<ControlPageLabel>Weather Warning</ControlPageLabel>
 			</State>
 			<State id="housePower">
 				<ValueType>String</ValueType>

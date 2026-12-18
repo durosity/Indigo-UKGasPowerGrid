@@ -50,6 +50,7 @@ rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
 plug = P.Plugin("x", "UK Gas & Power Grid", "1.01.0", {"pollMinutes": 5})
 from streetworks import StreetWorksStore as _SWS
 plug.sw = _SWS("/nonexistent/streetworks.db")   # never the real store in tests
+plug.weather.update(ok=True, warnings=[], next=float("inf"))   # no live Met Office calls in tests
 class Trig:
     def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
 for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
@@ -602,3 +603,38 @@ for label, w in (("home inside today's planned area", _W("CA999ZZ", inside_psi[0
                  ("home 0.3 mi from 612-customer fault, radius 1 mi", _W("LA999ZZ", 54.3800, -3.0480, 1.609))):
     pool = [i for i in incs if i.reference != ("INC 149016988" if "612" in label else "INC 9")]
     print(f"  {label:48} -> {[(m.incident.reference, m.state, m.matched_by, m.counts) for m in _match(pool, w, datetime.now(timezone.utc))]}")
+
+
+# ======================================================================
+# Met Office weather warnings
+# ======================================================================
+print("\n######## WEATHER WARNINGS")
+import weather as _wx
+xml = open(os.path.join(HERE, "metoffice_warnings_examples.xml")).read()
+ws = _wx.parse(xml)
+now_ = datetime.now(timezone.utc)
+ne = next(w for w in ws if "North East" in w.region)
+other = [w for w in ws if w is not ne]
+def shift(w, start_h, end_h, wid=None):
+    import copy as _c
+    x = _c.copy(w); x.start = now_ + timedelta(hours=start_h); x.end = now_ + timedelta(hours=end_h)
+    if wid: x.id = wid
+    return x
+wm = Dev(98, "Weather Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "homeDistrict": "Newcastle upon Tyne", "radius": "0", "units": "miles", "extraPostcodes": "", "includePlanned": False,
+         "houseDevice": "none", "streetWorksRadius": "0", "distributorId": "none", "weatherWarnings": True})
+indigo.devices[98] = wm; plug.deviceStartComm(wm)
+for i, (t_, props) in enumerate([("weatherWarningIssued", {"minLevel": "1", "hazard": "any"}),
+                                 ("weatherWarningIssued", {"minLevel": "2", "hazard": "snow"}),
+                                 ("weatherWarningStarted", {"minLevel": "2", "hazard": "wind"})], start=800):
+    plug.triggerStartProcessing(Trig(i, t_, {"deviceId": "98", **props}))
+def wx(warnings, label):
+    plug.weather["warnings"] = warnings
+    fired.clear(); plug._poll_all()
+    print(f" {label:44} -> {wm.states['weatherWarningSummary']} | active {wm.states['weatherWarningActive']} | fired {[f for f in fired if f.startswith('weather')]}")
+wx(other, "1. baseline: warnings elsewhere only")
+wx(other + [shift(ne, 30, 45)], "2. amber wind issued for tomorrow")
+wx(other + [shift(ne, 30, 45)], "3. same again")
+wx(other + [shift(ne, -1, 14)], "4. it comes into force")
+wx(other, "5. it ends")
+print(" disabled monitor:", (lambda d: (d.pluginProps.update({"weatherWarnings": False}), plug._poll_all(), d.states["weatherWarningSummary"])[2])(wm))
