@@ -83,5 +83,26 @@ def geopoint(value):
     return None, None
 
 
+def shape_polygons(shape):
+    """Opendatasoft geo_shape (GeoJSON Feature or geometry; Polygon or
+    MultiPolygon) -> list of polygons, each a list of rings of (lng, lat)."""
+    if not isinstance(shape, dict):
+        return []
+    geom = shape.get("geometry") if shape.get("type") == "Feature" else shape
+    if not isinstance(geom, dict):
+        return []
+    coords = geom.get("coordinates") or []
+    try:
+        if geom.get("type") == "Polygon":
+            polys = [coords]
+        elif geom.get("type") == "MultiPolygon":
+            polys = coords
+        else:
+            return []
+        return [[[(float(x), float(y)) for x, y, *_ in ring] for ring in poly] for poly in polys]
+    except (TypeError, ValueError):
+        return []
+
+
 def now():
     return datetime.now(timezone.utc)

@@ -6,7 +6,11 @@ account's API key.
 Only the datasets' field lists could be checked without a key (Dec 2026), so
 the value handling here is deliberately tolerant (any of several spellings of
 "restored", planned as true/1/yes, postcodes as a list or separated text).
-See ROADMAP.md: to be confirmed against real records once a key is available.
+SP Energy Networks confirmed against real records (Dec 2026): status is
+"Completed" / "Awaiting", planned 0/1, voltage HV/LV, post_code holds postcode
+sectors and districts ("SY21 0;SY22"), geo_shape is a MultiPolygon of the
+affected area. Some unplanned "Awaiting" records are days past their ETR and
+never closed, so those are treated as stale.
 
 ENW  "sp-enw-live-neop": fault_id, location_latitude/longitude (or
      geo_point_2d), postcode, licence_area, voltagelevel, status, etr,
@@ -20,7 +24,11 @@ SPEN "national-energy-outage-data": fault_id, dno, licence_area, region,
 import re
 
 from .base import Incident, Provider, ProviderError
-from .common import geopoint, now, parse_dt, points, postcodes, to_bool, to_float, to_int
+from datetime import timedelta
+
+from .common import geopoint, now, parse_dt, points, postcodes, shape_polygons, to_bool, to_float, to_int
+
+STALE_AFTER = timedelta(hours=12)   # unplanned and this far past its ETR: an unclosed record
 
 DONE = re.compile(r"complete|restored|closed|resolved|cancel", re.I)
 
@@ -32,6 +40,9 @@ def neo_incident(provider, r):
     if not ref or DONE.search(status) or restored:
         return None
     planned = to_bool(r.get("planned"))
+    etr = parse_dt(r.get("etr"))
+    if not planned and etr and etr < now() - STALE_AFTER:
+        return None
     start = parse_dt(r.get("planned_outage_start_date") or r.get("outage_start_date") or r.get("date_of_reported_fault"))
     affected = (not planned) or start is None or start <= now()
     lat = to_float(r.get("location_latitude"))
@@ -43,9 +54,10 @@ def neo_incident(provider, r):
         provider=provider.id, reference=ref,
         nature=("Planned work" if planned else "Unplanned power cut") + (f" ({status})" if status else ""),
         planned=planned, voltage=voltage,
-        logged=start, etr=parse_dt(r.get("etr")),
+        logged=start, etr=etr,
         customers=to_int(r.get("confirmedoff") or r.get("confirmed_off")),
-        points=points(postcodes(r.get("postcode") or r.get("post_code")), lat, lng, affected))
+        points=points(postcodes(r.get("postcode") or r.get("post_code")), lat, lng, affected),
+        areas=shape_polygons(r.get("geo_shape")))
 
 
 class _KeyedNEO(Provider):

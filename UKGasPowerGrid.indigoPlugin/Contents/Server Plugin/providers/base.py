@@ -57,6 +57,9 @@ class Incident:
     customers: int = 0
     calls: int = 0
     points: List[AffectedPoint] = field(default_factory=list)
+    # outlines of the affected area, where the operator publishes them:
+    # a list of polygons, each a list of rings, each a list of (lng, lat)
+    areas: list = field(default_factory=list)
 
 
 class ProviderError(Exception):

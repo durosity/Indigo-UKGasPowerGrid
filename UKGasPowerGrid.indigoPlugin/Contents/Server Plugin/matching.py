@@ -18,6 +18,7 @@ home's supply, so they're reported for information only.
 """
 
 import math
+import re
 
 from providers import is_high_voltage
 from dataclasses import dataclass, field
@@ -60,8 +61,43 @@ class Match:
     state: str
     matched_postcodes: List[str]        # watched postcodes named in the incident
     nearest_km: Optional[float]
-    matched_by: str                     # home / postcode / substation / upstreamHV / radiusHV / nearby
+    matched_by: str                     # home / postcode / area / substation / upstreamHV / sectorHV / radiusHV / nearby
     counts: bool = True                 # False for nearby low-voltage faults
+
+
+SECTOR = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?\d$")      # e.g. "SY210" (postcode sector, spaces removed)
+
+
+def point_in_polygon(lng, lat, polygon):
+    """Ray casting on the outer ring; holes (inner rings) are excluded."""
+    def inside(ring):
+        hit = False
+        j = len(ring) - 1
+        for i in range(len(ring)):
+            xi, yi = ring[i]
+            xj, yj = ring[j]
+            if (yi > lat) != (yj > lat) and lng < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi:
+                hit = not hit
+            j = i
+        return hit
+    if not polygon or not inside(polygon[0]):
+        return False
+    return not any(inside(hole) for hole in polygon[1:])
+
+
+def _inside_area(inc, watch):
+    if watch.home_lat is None or watch.home_lng is None or not inc.areas:
+        return False
+    return any(point_in_polygon(watch.home_lng, watch.home_lat, poly) for poly in inc.areas)
+
+
+def _sector_hit(inc, watch):
+    """A published postcode sector (e.g. 'SY21 0') that one of the watched postcodes is in."""
+    for p in inc.points:
+        if p.postcode and SECTOR.match(p.postcode):
+            if any(pc.startswith(p.postcode) for pc in watch.postcodes):
+                return True
+    return False
 
 
 def _area_match(inc, watch):
@@ -97,17 +133,23 @@ def match_incidents(incidents, watch, now):
             elif dist is not None and dist <= watch.radius_km:
                 hit_points.append(p)
         area_by = _area_match(inc, watch)
-        if not hit_points and not area_by:
+        inside = _inside_area(inc, watch)
+        sector = _sector_hit(inc, watch)
+        if not hit_points and not area_by and not inside and not sector:
             continue
-        if area_by and not hit_points:
+        if not hit_points:
             hit_points = list(inc.points)
 
         if watch.home_postcode in named:
             by = "home"
         elif named:
             by = "postcode"
+        elif inside:
+            by = "area"
         elif area_by:
             by = area_by
+        elif sector and is_high_voltage(inc):
+            by = "sectorHV"
         elif is_high_voltage(inc):
             by = "radiusHV"
         else:
@@ -124,6 +166,6 @@ def match_incidents(incidents, watch, now):
 
     results.sort(key=lambda m: (0 if m.counts else 1,
                                 _PRIORITY[m.state],
-                                {"home": 0, "postcode": 1, "substation": 2}.get(m.matched_by, 3),
+                                {"home": 0, "postcode": 1, "area": 2, "substation": 3}.get(m.matched_by, 4),
                                 m.nearest_km if m.nearest_km is not None else 1e9))
     return results

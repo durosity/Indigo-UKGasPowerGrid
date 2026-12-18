@@ -533,3 +533,38 @@ print(" new emergency electricity permit: count", pm.states["electricWorksCount"
 print("   summary:", pm.states["electricWorksSummary"])
 fired.clear(); plug._poll_all()
 print(" again (nothing new):", [f for f in fired if f.startswith("electric")])
+
+
+# ======================================================================
+# SP Energy Networks (real record) + "inside the affected area" matching
+# ======================================================================
+print("\n######## SPEN + AFFECTED AREAS")
+from providers.neo_keyed import neo_incident as _neo
+from matching import Watch as _W, match_incidents as _match, point_in_polygon
+REAL = {"fault_id": "INCD-2524508-i", "dno": "SPEN", "licence_area": "SP Manweb", "status": "Awaiting", "planned": 0,
+        "planned_outage_start_date": None, "date_of_reported_fault": "2026-12-15T05:57:00+00:00",
+        "etr": "2026-12-15T13:30:00+00:00", "date_of_restoration": None, "voltage": "LV",
+        "location_latitude": 52.3282, "location_longitude": -3.94654, "post_code": "SY23 4",
+        "geo_shape": {"type": "Feature", "geometry": {"type": "MultiPolygon", "coordinates": [[[[-3.9413, 52.3263], [-3.9439, 52.3277],
+            [-3.945, 52.3286], [-3.94, 52.3316], [-3.9453, 52.333], [-3.9507, 52.3309], [-3.9481, 52.3262], [-3.9476, 52.3224],
+            [-3.946, 52.3213], [-3.9413, 52.3263]]]]}}}
+spen = _P["spEnergyNetworks"]
+print(" real record, ETR 3 days past:", _neo(spen, REAL), "(stale -> skipped)")
+live = dict(REAL, etr=(datetime.now(timezone.utc) + timedelta(hours=2)).isoformat())
+inc = _neo(spen, live)
+print(" same record, ETR in 2h:", inc.reference, inc.voltage, "| polygons:", len(inc.areas), "| sectors:", [p.postcode for p in inc.points])
+planned_now = dict(REAL, fault_id="INCD-701170-r", planned=1, etr=None,
+                   planned_outage_start_date=(datetime.now(timezone.utc) - timedelta(hours=3)).isoformat())
+print(" planned, started 3h ago, still Awaiting:", (lambda i: (i.reference, i.planned, any(p.affected for p in i.points)))(_neo(spen, planned_now)))
+inside = (52.3282, -3.9465); outside = (52.3400, -3.9300)
+print(" point in polygon: inside", point_in_polygon(inside[1], inside[0], inc.areas[0]), "| outside", point_in_polygon(outside[1], outside[0], inc.areas[0]))
+now_ = datetime.now(timezone.utc)
+def show(label, w, i=inc):
+    ms = _match([i], w, now_)
+    print(f" {label:44} -> {[(m.matched_by, m.counts) for m in ms] or 'no match'}")
+show("home inside outline, radius 0, other postcode", _W("SY999ZZ", inside[0], inside[1], 0.0))
+show("home outside outline, radius 0", _W("SY999ZZ", outside[0], outside[1], 0.0))
+noshape_lv = dict(live); noshape_lv.pop("geo_shape")
+show("no outline, LV, home in sector SY23 4", _W("SY234AB", outside[0], outside[1], 0.0), _neo(spen, noshape_lv))
+show("no outline, HV, home in sector SY23 4", _W("SY234AB", outside[0], outside[1], 0.0), _neo(spen, dict(noshape_lv, voltage="HV")))
+show("no outline, HV, home in another sector", _W("SY245AB", outside[0], outside[1], 0.0), _neo(spen, dict(noshape_lv, voltage="HV")))

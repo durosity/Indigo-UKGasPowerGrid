@@ -595,6 +595,7 @@ class Plugin(indigo.PluginBase):
             window = f"{fmt_time(inc.etr_start)} to {fmt_time(inc.etr_end)}"
         mins = int((inc.etr - now).total_seconds() // 60) if inc.etr else 0
         by = {"home": "Your postcode", "postcode": "Watched postcode",
+              "area": "Inside the affected area", "sectorHV": "High-voltage fault in your postcode sector",
               "substation": "Your substation area", "upstreamHV": "High-voltage fault upstream",
               "radiusHV": "High-voltage fault within radius", "nearby": "Nearby"}[m.matched_by]
         return [
@@ -644,6 +645,8 @@ class Plugin(indigo.PluginBase):
             text = "Planned work" if m.state == PLANNED_OFF else "Power cut"
             if m.matched_by == "home":
                 text += " at your postcode"
+            elif m.matched_by == "area":
+                text += " covering your home"
             elif m.matched_by == "substation":
                 text += " in your substation area"
             elif m.matched_by == "upstreamHV":
