@@ -116,6 +116,15 @@ Watches **Northern Gas Networks**' posts about gas incidents, emergency repairs 
 
 Be aware this is news, not a live feed. NGN posts a few times a month across its whole region, sometimes after work has started, and genuine supply interruptions are usually handled with letters and door-knocking rather than posts. Treat it as useful early warning, not a guarantee. In a gas emergency, call **0800 111 999**.
 
+## Street works (optional, England)
+
+With the **Street Works receiver** running (see [`streetworks-receiver/`](streetworks-receiver/)), the plugin also uses DfT **Street Manager** open data, the official register of every street works permit in England:
+
+- the **Gas Works Monitor** includes every gas network's works near you, with exact positions and dates, including independent networks such as GTC;
+- the **Power Cut Monitor** shows electricity network works near you (`electricWorksNearby`, `electricEmergencyWorks`, `electricSupplyWorks`, `electricWorksSummary`…) and can fire *Electricity Street Works Nearby*.
+
+The receiver needs an always-on machine, a public HTTPS address and a free registration with DfT. Without it, these features simply stay quiet.
+
 ## Plugin settings and menu
 
 - How often to check for power cuts (default 5 minutes; all monitors share one download) and debug logging.
@@ -152,6 +161,7 @@ This plugin uses data from:
 - **[postcodes.io](https://postcodes.io)**, using Ordnance Survey, Royal Mail and ONS data.
 - **Northern Gas Networks**' published works and incident posts.
 - **OpenStreetMap** place lookups via Nominatim, © OpenStreetMap contributors (ODbL).
+- **DfT Street Manager** open data, Open Government Licence v3.
 
 UK Gas & Power Grid is independent and isn't affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.
 

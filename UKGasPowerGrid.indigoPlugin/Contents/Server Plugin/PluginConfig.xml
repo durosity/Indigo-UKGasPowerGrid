@@ -24,6 +24,12 @@
 	<Field id="spenKeyNote" type="label" fontSize="small" fontColor="darkgray">
 		<Label>Needed for power cuts in Merseyside, Cheshire, North Wales and central and southern Scotland. Free: sign up at spenergynetworks.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key.</Label>
 	</Field>
+	<Field id="streetworksDb" type="textfield" defaultValue="~/Library/Application Support/StreetworksReceiver/streetworks.db">
+		<Label>Street works store:</Label>
+	</Field>
+	<Field id="streetworksNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>Optional, England only. Location of the store written by the Street Works receiver, which takes DfT Street Manager open data (see the README). If the file isn't there, street works are simply skipped.</Label>
+	</Field>
 	<Field id="gasPollMinutes" type="textfield" defaultValue="30">
 		<Label>Check for gas works every (minutes):</Label>
 	</Field>

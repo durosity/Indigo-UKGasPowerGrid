@@ -362,6 +362,12 @@
 			<Field id="substationNote" type="label" fontSize="small" fontColor="darkgray">
 				<Label>Uses Northern Powergrid's network map to find the substation serving your home. Any fault in that substation's area counts, as does a high-voltage fault fed from the same upstream site. Needs a free Northern Powergrid API key in the plugin settings; without one, postcode and radius matching are used.</Label>
 			</Field>
+			<Field id="streetWorksRadius" type="textfield" defaultValue="0.5">
+				<Label>Electricity street works within:</Label>
+			</Field>
+			<Field id="streetWorksNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Only if you run the Street Works receiver (see the README). Shows electricity network works near you from DfT Street Manager (England), including emergency digs and supply disconnection jobs. Doesn't turn the device on. 0 turns it off.</Label>
+			</Field>
 			<Field id="sep2" type="separator"/>
 			<Field id="includePlanned" type="checkbox" defaultValue="false">
 				<Label>Planned work turns device on:</Label>
@@ -526,7 +532,37 @@
 				<TriggerLabel>Nearby Power Cuts</TriggerLabel>
 				<ControlPageLabel>Nearby Power Cuts</ControlPageLabel>
 			</State>
-<State id="housePower">
+<State id="electricWorksNearby">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Electricity Street Works Nearby</TriggerLabel>
+				<ControlPageLabel>Electricity Works Nearby</ControlPageLabel>
+			</State>
+			<State id="electricEmergencyWorks">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Emergency Electricity Works Nearby</TriggerLabel>
+				<ControlPageLabel>Emergency Works</ControlPageLabel>
+			</State>
+			<State id="electricSupplyWorks">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Supply Disconnection Works Nearby</TriggerLabel>
+				<ControlPageLabel>Supply Works</ControlPageLabel>
+			</State>
+			<State id="electricWorksCount">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Electricity Street Works Count</TriggerLabel>
+				<ControlPageLabel>Electricity Works</ControlPageLabel>
+			</State>
+			<State id="electricWorksSummary">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Electricity Street Works</TriggerLabel>
+				<ControlPageLabel>Nearest Works</ControlPageLabel>
+			</State>
+			<State id="electricWorksList">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Electricity Street Works List</TriggerLabel>
+				<ControlPageLabel>Works List</ControlPageLabel>
+			</State>
+			<State id="housePower">
 				<ValueType>String</ValueType>
 				<TriggerLabel>House Power (on/off)</TriggerLabel>
 				<ControlPageLabel>House Power</ControlPageLabel>
@@ -619,7 +655,7 @@
 			<Field id="homeLat" type="textfield" defaultValue="" hidden="true"/>
 			<Field id="homeLng" type="textfield" defaultValue="" hidden="true"/>
 			<Field id="sourceNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Gas incidents, emergency repairs and planned mains upgrades posted by Northern Gas Networks (North East, Cumbria and most of Yorkshire). These are news posts, usually a few a month across the whole region, not a live status feed.</Label>
+				<Label>Gas incidents, emergency repairs and planned mains upgrades posted by Northern Gas Networks (North East, Cumbria and most of Yorkshire). With the Street Works receiver running, also every gas network's street works permits in England (exact locations and dates) from DfT Street Manager.</Label>
 			</Field>
 			<Field id="sep1" type="separator"/>
 			<Field id="homePostcode" type="textfield" defaultValue="">
@@ -707,6 +743,11 @@
 				<ValueType>Number</ValueType>
 				<TriggerLabel>Distance to Nearest Works</TriggerLabel>
 				<ControlPageLabel>Distance</ControlPageLabel>
+			</State>
+<State id="nearestSource">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Source</TriggerLabel>
+				<ControlPageLabel>Source</ControlPageLabel>
 			</State>
 			<State id="nearestPrecision">
 				<ValueType>String</ValueType>

@@ -2,7 +2,7 @@
 
 ## Gas
 - Gas Works Monitor from Northern Gas Networks' posts shipped in 1.00.8.
-- Next: DfT Street Manager open data (registered; a receiver is ready). It would add exact locations, dates and GTC's own works for both gas and electricity street works.
+- DfT Street Manager gas and electricity works shipped in 1.01.0 (optional receiver). Possible next steps: classify more independent operators' names as they appear, and use the USRN (street ID) to match works on exactly your street.
 - Other gas distribution networks (Cadent, SGN, Wales & West) for nationwide coverage, if they publish similar posts.
 
 ## Power cuts: nationwide coverage

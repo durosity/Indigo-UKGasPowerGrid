@@ -47,7 +47,9 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.9", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.01.0", {"pollMinutes": 5})
+from streetworks import StreetWorksStore as _SWS
+plug.sw = _SWS("/nonexistent/streetworks.db")   # never the real store in tests
 class Trig:
     def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
 for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
@@ -470,3 +472,64 @@ print(" validate auto + 27 (IDNO):", _val({"provider": "auto", "distributorId": 
 print(" validate auto, no supply no.:", _val({"provider": "auto", "distributorId": "none"})[:90])
 print(" validate NPg + 27:", _val({"provider": "northernPowergrid", "distributorId": "27"}))
 print(" validate ENW, no key:", _val({"provider": "electricityNorthWest", "distributorId": "16"})[:160])
+
+
+# ======================================================================
+# Street Manager works (receiver store)
+# ======================================================================
+print("\n######## STREET MANAGER WORKS")
+import sqlite3, tempfile
+from streetworks import StreetWorksStore
+SW_SCHEMA = """CREATE TABLE permits (permit_ref TEXT PRIMARY KEY, work_ref TEXT, utility TEXT, promoter TEXT,
+  category TEXT, category_ref TEXT, activity TEXT, work_status TEXT, permit_status TEXT, street TEXT, town TEXT,
+  area TEXT, highway_authority TEXT, usrn TEXT, lat REAL, lng REAL, proposed_start TEXT, proposed_end TEXT,
+  actual_start TEXT, actual_end TEXT, event_type TEXT, event_time TEXT, updated TEXT)"""
+swdb = os.path.join(tempfile.mkdtemp(), "streetworks.db")
+con = sqlite3.connect(swdb); con.execute(SW_SCHEMA)
+def permit(ref, utility, promoter, category, activity, status, dlat, start_off, end_off, pstatus="granted"):
+    t = date.today()
+    con.execute("INSERT OR REPLACE INTO permits VALUES (?,?,?,?, ?,?,?, ?,?, ?,?,?,?,?, ?,?, ?,?,?,?, ?,?,?)", (
+        ref, ref[:-3], utility, promoter, category, category.lower(), activity, status, pstatus,
+        "TEST STREET " + ref[-2:], "NEWCASTLE", "", "", "", HOME[0] + dlat, HOME[1],
+        (t + timedelta(days=start_off)).isoformat() + "T00:00:00.000Z", (t + timedelta(days=end_off)).isoformat() + "T00:00:00.000Z",
+        None, None, "PERMIT_GRANTED", datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
+    con.commit()
+permit("GAS-A-01", "gas", "GAS TRANSPORTATION CO LTD", "Immediate - emergency", "Utility repair and maintenance works", "in_progress", 0.002, -1, 3)
+permit("GAS-B-01", "gas", "NORTHERN GAS NETWORKS", "Standard", "Utility asset works", "planned", 0.01, 6, 12)
+permit("ELE-A-01", "electricity", "Electricity Network Company Limited", "Minor", "Disconnection or alteration of supply", "planned", 0.003, 2, 3)
+permit("ELE-B-01", "electricity", "NORTHERN POWERGRID", "Major", "Utility asset works", "completed", 0.003, -10, -1)   # done: ignored
+permit("ELE-C-01", "electricity", "NORTHERN POWERGRID", "Standard", "Utility asset works", "planned", 0.2, 1, 5)     # 14 mi away: ignored
+
+plug.sw = StreetWorksStore(swdb)
+print(" store query (2 mi, gas):", [(w.ref, w.who, w.category, round(w.km, 2)) for w in plug.sw.near(HOME[0], HOME[1], 3.2, "gas")])
+print(" store query (2 mi, electricity):", [(w.ref, w.who, w.supply_works) for w in plug.sw.near(HOME[0], HOME[1], 3.2, "electricity")])
+print(" missing store -> empty:", StreetWorksStore("/nonexistent/x.db").near(HOME[0], HOME[1], 5))
+
+# gas monitor picks up Street Manager gas permits (NGN feed empty)
+gas_ngn.fetch = lambda *a, **k: []
+plug.gas_rt[95] = {"baseline": False, "seen": set(), "supply": set(), "soon": set()}
+fired.clear(); plug._poll_gas()
+print(" gas baseline:", gm.states["status"], "| source:", gm.states["nearestSource"], "| precision:", gm.states["nearestPrecision"],
+      "| on:", gm.states["onOffState"], "| fired:", [f for f in fired if f.startswith("gas")])
+permit("GAS-C-01", "gas", "CADENT GAS LIMITED", "Immediate - urgent", "Utility repair and maintenance works", "in_progress", 0.001, 0, 2)
+fired.clear(); plug._poll_gas(fetch=False)
+print(" new urgent gas permit:", gm.states["status"], "| count:", gm.states["worksCount"], "| fired:", [f for f in fired if f.startswith("gas")])
+
+# power cut monitor: electricity works states and trigger
+pm = Dev(97, "Power SW", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "radius": "0", "units": "miles", "extraPostcodes": "", "includePlanned": False, "houseDevice": "none",
+         "streetWorksRadius": "0.5", "distributorId": "none"})
+indigo.devices[97] = pm; plug.deviceStartComm(pm)
+plug.triggerStartProcessing(Trig(700, "electricWorksAnnounced", {"deviceId": "any", "immediateOnly": False}))
+plug.triggerStartProcessing(Trig(701, "electricWorksAnnounced", {"deviceId": "any", "immediateOnly": True}))
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: []
+fired.clear(); plug._poll_all()
+print(" electricity baseline:", pm.states["electricWorksNearby"], pm.states["electricWorksCount"], "|", pm.states["electricWorksSummary"],
+      "| supply works:", pm.states["electricSupplyWorks"], "| on:", pm.states["onOffState"], "| fired:", [f for f in fired if f.startswith("electric")])
+permit("ELE-D-01", "electricity", "NORTHERN POWERGRID", "Immediate - emergency", "Utility repair and maintenance works", "in_progress", -0.002, 0, 1)
+fired.clear(); plug._poll_all()
+print(" new emergency electricity permit: count", pm.states["electricWorksCount"], "| emergency:", pm.states["electricEmergencyWorks"],
+      "| fired:", [f for f in fired if f.startswith("electric")])
+print("   summary:", pm.states["electricWorksSummary"])
+fired.clear(); plug._poll_all()
+print(" again (nothing new):", [f for f in fired if f.startswith("electric")])

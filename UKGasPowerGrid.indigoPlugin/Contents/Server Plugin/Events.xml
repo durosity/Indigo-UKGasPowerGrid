@@ -240,4 +240,19 @@
 			</Field>
 		</ConfigUI>
 	</Event>
+	<Event id="electricWorksAnnounced">
+		<Name>Electricity Street Works Nearby</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="immediateOnly" type="checkbox" defaultValue="false">
+				<Label>Emergency and urgent works only:</Label>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once per new works permit near a Power Cut Monitor. Needs the Street Works receiver.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
 </Events>

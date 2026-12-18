@@ -2,6 +2,16 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.01.0 (2026-12-18)
+
+Combines 1.00.8 (Gas Works Monitor) and 1.00.9 (all of Great Britain), plus:
+
+**Street works from DfT Street Manager** (optional, England)
+- A separate receiver (`streetworks-receiver/`, with setup instructions) takes Street Manager's open data and keeps the latest state of every gas and electricity works permit.
+- **Gas Works Monitor:** adds every gas network's permits near you, with exact positions and dates, alongside Northern Gas Networks' posts. This includes independent networks such as GTC. New state `nearestSource` says where each item came from.
+- **Power Cut Monitor:** new states `electricWorksNearby`, `electricEmergencyWorks`, `electricSupplyWorks`, `electricWorksCount`, `electricWorksSummary` and `electricWorksList`, for electricity network works within a separate *Electricity street works within* distance (default 0.5). New trigger: Electricity Street Works Nearby (optionally emergency and urgent only). These never turn the device on.
+- Plugin setting *Street works store* gives the store's location. If it isn't there, street works are skipped.
+
 ## 1.00.9 (2026-12-18)
 
 **Power Cut Monitor: all of Great Britain**

@@ -30,6 +30,7 @@ import requests
 
 from grid_data import GridData, GridDataError, best_window, outward_code
 import gas_ngn
+from streetworks import DEFAULT_PATH as SW_DEFAULT_PATH, StreetWorksStore
 from geocode import Geocoder
 from networks import describe as describe_network, menu_items as network_menu_items
 from npg_network import NetworkDataError, NpgNetwork
@@ -51,7 +52,8 @@ SQL_IGNORE = {
     "gridIntensity": "lastUpdate,forecastData,bestWindowStartsIn,bestWindowStartsIn.ui",
     "gasWorksMonitor": "lastUpdate",
 }
-GAS_POLL_MIN_DEFAULT = 30       # NGN posts a few times a month; no need to check often
+GAS_POLL_MIN_DEFAULT = 30
+SW_REFRESH_SECS = 300           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -98,6 +100,8 @@ class Plugin(indigo.PluginBase):
         self.gas_feed = {"works": [], "ok": False, "fetched": None, "fails": 0, "error": "", "logged": False}
         self.gas_coords = {}    # NGN post id -> {"lat","lng","precision"} or None
         self.next_gas_poll = 0
+        self.next_sw_refresh = 0
+        self.sw = StreetWorksStore(pluginPrefs.get("streetworksDb", SW_DEFAULT_PATH))
         try:
             geo_cache = json.loads(pluginPrefs.get("geoCache", "{}") or "{}")
         except ValueError:
@@ -174,12 +178,15 @@ class Plugin(indigo.PluginBase):
                 if time.time() >= self.next_poll:
                     self._poll_all()
                     self.next_poll = time.time() + self._poll_seconds()
-                if self.gas_rt and time.time() >= self.next_gas_poll:
+                if self.gas_rt and (time.time() >= self.next_gas_poll or time.time() >= self.next_sw_refresh):
+                    fetch = time.time() >= self.next_gas_poll
                     try:
-                        self._poll_gas()
+                        self._poll_gas(fetch=fetch)
                     except Exception:
                         self.logger.exception("Gas works check failed")
-                    self.next_gas_poll = time.time() + self._gas_poll_seconds()
+                    if fetch:
+                        self.next_gas_poll = time.time() + self._gas_poll_seconds()
+                    self.next_sw_refresh = time.time() + SW_REFRESH_SECS
                 for dev_id, rt in list(self.grid_rt.items()):
                     if time.time() < rt["next"]:
                         continue
@@ -239,6 +246,8 @@ class Plugin(indigo.PluginBase):
 
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
         if not userCancelled:
+            self.sw = StreetWorksStore(valuesDict.get("streetworksDb", SW_DEFAULT_PATH))
+            self.next_sw_refresh = 0
             self.debug = valuesDict.get("showDebugInfo", False)
             self.logger.info(f"Debug logging {'enabled' if self.debug else 'disabled'}")
             self.next_poll = time.time() + self._poll_seconds()
@@ -564,6 +573,7 @@ class Plugin(indigo.PluginBase):
         states.append({"key": "status", "value": status})
         states += self._house_states(dev, house, off + planned_off, provider)
         states += self._network_states(dev, rt)
+        states += self._electric_works_states(dev, rt)
 
         self._handle_events(dev, rt, off + planned_off, upcoming, now)
         states += self._history_states(dev)
@@ -795,12 +805,21 @@ class Plugin(indigo.PluginBase):
                 del cache[k]
         self.pluginPrefs["geoCache"] = json.dumps(cache)
 
-    def _poll_gas(self):
+    def _poll_gas(self, fetch=True):
         monitors = [indigo.devices[i] for i in list(self.gas_rt) if i in indigo.devices]
         monitors = [d for d in monitors if d.enabled and d.configured]
         if not monitors:
             return
         feed = self.gas_feed
+        if not fetch:
+            today = datetime.now().date()
+            live = [w for w in feed["works"] if w.end >= today]
+            for dev in monitors:
+                try:
+                    self._update_gas(dev, live, today)
+                except Exception:
+                    self.logger.exception(f"{dev.name}: error updating")
+            return
         try:
             works = gas_ngn.fetch(self.session)
         except Exception as exc:
@@ -813,7 +832,7 @@ class Plugin(indigo.PluginBase):
             for dev in monitors:
                 dev.updateStatesOnServer([{"key": "feedOk", "value": False},
                                           {"key": "lastError", "value": feed["error"]}])
-            return
+            return self._poll_gas(fetch=False)     # still show Street Manager works
         if feed["logged"]:
             self.logger.info("Northern Gas Networks feed is back")
         feed.update(works=works, ok=True, fetched=datetime.now(timezone.utc), fails=0, error="", logged=False)
@@ -832,6 +851,15 @@ class Plugin(indigo.PluginBase):
                 self._update_gas(dev, live, today)
             except Exception:
                 self.logger.exception(f"{dev.name}: error updating")
+
+    @staticmethod
+    def _sw_as_gaswork(sw, today):
+        start = sw.start or today
+        return gas_ngn.GasWork(
+            id="SM:" + sw.ref, kind="emergency" if sw.immediate else "planned",
+            title=f"{sw.who}: {sw.activity} ({sw.category})", link="",
+            posted=sw.updated or datetime.now(timezone.utc), location=sw.place, postcode="",
+            start=start, end=sw.end or start, supply_off=False)
 
     def _gas_matches(self, dev, live, today):
         p = dev.pluginProps
@@ -855,6 +883,12 @@ class Plugin(indigo.PluginBase):
                 continue
             state = "current" if w.start <= today else "upcoming"
             out.append((w, km, where["precision"], state))
+        for sw in self.sw.near(lat, lng, radius, "gas", today):
+            w = self._sw_as_gaswork(sw, today)
+            if w.kind == "planned" and not include_planned:
+                continue
+            state = "current" if sw.status == "in_progress" or w.start <= today else "upcoming"
+            out.append((w, sw.km, "exact", state))
         # emergencies and incidents first, then current before upcoming, then nearest
         out.sort(key=lambda m: (m[0].kind == "planned", m[3] != "current", m[1]))
         return out
@@ -905,7 +939,9 @@ class Plugin(indigo.PluginBase):
                 {"key": "nearestType", "value": kind},
                 {"key": "nearestLocation", "value": w.location},
                 {"key": "nearestDistance", "value": dist, "uiValue": dist_ui},
-                {"key": "nearestPrecision", "value": {"street": "Street", "postcode": "Postcode",
+                {"key": "nearestSource", "value": "Street Manager permit" if str(w.id).startswith("SM:")
+                 else "Northern Gas Networks post"},
+                {"key": "nearestPrecision", "value": {"street": "Street", "postcode": "Postcode", "exact": "Exact (Street Manager)",
                                                       "area": "Approximate (town or area)"}.get(precision, precision)},
                 {"key": "nearestStart", "value": self._day(w.start)},
                 {"key": "nearestEnd", "value": self._day(w.end)},
@@ -915,7 +951,7 @@ class Plugin(indigo.PluginBase):
             ]
         else:
             status = "No gas works nearby"
-            states += [{"key": k, "value": ""} for k in ("nearestTitle", "nearestType", "nearestLocation",
+            states += [{"key": k, "value": ""} for k in ("nearestTitle", "nearestType", "nearestLocation", "nearestSource",
                        "nearestPrecision", "nearestStart", "nearestEnd", "nearestPosted", "nearestLink")]
             states += [{"key": "nearestDistance", "value": 0.0, "uiValue": ""},
                        {"key": "nearestSupplyOff", "value": False}]
@@ -974,6 +1010,73 @@ class Plugin(indigo.PluginBase):
                 _, d = self._distance_for(dev, km)
                 self.logger.info(f"   {w.kind:9} {state:8} {d:>8}  {self._day(w.start)} to {self._day(w.end)}  "
                                  f"{w.title}  [{precision}]  {w.link}")
+
+    # ------------------------------------------------------------------
+    # Electricity street works (Street Manager store)
+    # ------------------------------------------------------------------
+    def _electric_works_states(self, dev, rt):
+        p = dev.pluginProps
+        blank = [{"key": "electricWorksNearby", "value": False}, {"key": "electricEmergencyWorks", "value": False},
+                 {"key": "electricSupplyWorks", "value": False}, {"key": "electricWorksCount", "value": 0},
+                 {"key": "electricWorksSummary", "value": ""}, {"key": "electricWorksList", "value": ""}]
+        if not self.sw.available:
+            return blank
+        try:
+            lat, lng = float(p.get("homeLat")), float(p.get("homeLng"))
+            radius = float(p.get("streetWorksRadius", 0.5) or 0)
+        except (TypeError, ValueError):
+            return blank
+        if radius <= 0:
+            return blank
+        if p.get("units", "miles") == "miles":
+            radius *= KM_PER_MILE
+        try:
+            works = self.sw.near(lat, lng, radius, "electricity")
+        except Exception as exc:
+            self.logger.debug(f"Street works store unreadable: {exc}")
+            return blank
+        if not works:
+            self._electric_works_events(dev, rt, [])
+            return blank
+        w = works[0]
+        _, d = self._distance_for(dev, w.km)
+        when = (f"from {self._day(w.start)}" if w.start and w.start > datetime.now().date() and w.status != "in_progress"
+                else "now" if w.status == "in_progress" else f"{self._day(w.start)} to {self._day(w.end)}")
+        summary = f"{w.who}: {w.activity.lower()} ({w.category.lower()}) on {w.place}, {d} away, {when}"
+        lines = []
+        for x in works[:10]:
+            _, dx = self._distance_for(dev, x.km)
+            lines.append(f"{x.who} {x.category.lower()} {x.place} {dx} {self._day(x.start)}-{self._day(x.end)}")
+        self._electric_works_events(dev, rt, works)
+        return [{"key": "electricWorksNearby", "value": True},
+                {"key": "electricEmergencyWorks", "value": any(x.immediate for x in works)},
+                {"key": "electricSupplyWorks", "value": any(x.supply_works for x in works)},
+                {"key": "electricWorksCount", "value": len(works)},
+                {"key": "electricWorksSummary", "value": summary},
+                {"key": "electricWorksList", "value": "; ".join(lines)}]
+
+    def _electric_works_events(self, dev, rt, works):
+        if rt is None:
+            return
+        refs = {w.ref for w in works}
+        if rt.get("sw_seen") is None:
+            rt["sw_seen"] = refs           # baseline after start-up: no events
+            return
+        for w in works:
+            if w.ref in rt["sw_seen"]:
+                continue
+            _, d = self._distance_for(dev, w.km)
+            self.logger.info(f"{dev.name}: {w.who} {w.category.lower()} works on {w.place} ({d} away)")
+            for trigger in list(self.triggers.values()):
+                if trigger.pluginTypeId != "electricWorksAnnounced":
+                    continue
+                tp = trigger.pluginProps
+                if tp.get("deviceId", "any") not in ("any", str(dev.id)):
+                    continue
+                if tp.get("immediateOnly", False) and not w.immediate:
+                    continue
+                indigo.trigger.execute(trigger)
+        rt["sw_seen"] = rt["sw_seen"] | refs
 
     # ------------------------------------------------------------------
     # Network model: distributor and substation areas
