@@ -2,6 +2,19 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.02.0 (2026-12-18)
+
+**Power Cut Monitor**
+- *Met Office weather warnings* that name your council area (taken from your postcode). New states: `weatherWarning`, `weatherWarningActive`, `weatherWarningLevel`, `weatherWarningTypes`, `weatherWarningStart`, `weatherWarningEnd`, `weatherWarningSummary`. New triggers: Met Office Warning Issued and Met Office Warning Comes Into Force, each filterable by level and hazard.
+- *Spoken summary* (`announcement`), a sentence or two ready for HomePod or a notification. For example: "The power is off at home, and Northern Powergrid hasn't reported a fault for your area yet. Check your consumer unit, then call GTC on 0800 032 6990." The Gas Works Monitor has one too.
+- *Restoration countdown* (`restorationCountdown`, e.g. "1 hour 25 minutes"), refreshed every minute between feed checks.
+- *UPS runtime against the restoration estimate.* Uses the UPS's reported runtime, or estimates it from how fast its charge falls. New states: `upsCharge`, `upsRuntimeMinutes`, `upsLastsUntilRestoration`, `upsShortfallMinutes`, `upsStatus`. New triggers: UPS Won't Last Until Power Returns (with a safety margin) and UPS Runtime Low. These are meant for shutting things down cleanly.
+- *Device check after power returns.* When the power goes, the plugin notes which devices were healthy and talking regularly. A set time after it returns, it nudges any that are silent or in error with a status request, then reports those still missing. New states: `devicesNotRecovered`, `devicesNotRecoveredList`, `deviceCheckStatus`. New trigger: Devices Not Back After Power Cut. Devices can be ignored by name.
+- *Reliability report.* New states: `powerCutsThisYear`, `minutesOffThisYear`, `minutesOffLast12Months`, `longestPowerCutMinutes`, `averagePowerCutMinutes`, `supplyAvailability`. New menu item: *Log Power Supply Reliability Report*.
+
+**Both monitors**
+- *Planned works into your calendar* via the Calendars & Reminders plugin: an event, and optionally a reminder a set number of hours before (default 12). Each job is added once.
+
 ## 1.01.0 (2026-12-18)
 
 Combines 1.00.8 (Gas Works Monitor) and 1.00.9 (all of Great Britain), plus:

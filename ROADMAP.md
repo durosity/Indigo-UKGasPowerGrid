@@ -24,8 +24,7 @@
 - Live grid frequency (Elexon FREQ, every 15 seconds). Left out because a sample every 5 to 60 minutes isn't meaningful and would bloat history. It would need its own fast poll.
 - Negative reserve notices (too much generation, i.e. a good time to use power): the data is there but they're excluded from grid warnings for now.
 - Demand Flexibility Service events from NESO, if a public feed for them is published.
-- An HTML control-page tile summarising the grid and power cut status.
-- Restoration countdown ticking every minute between feed checks.
+- A JSON status feed for custom HTML dashboards (power, gas, grid, street works, warnings).
 - Confirm "Planned Work Starting Soon" against a real upcoming planned job (only tested on simulated data so far).
 
 ## Grid Intensity

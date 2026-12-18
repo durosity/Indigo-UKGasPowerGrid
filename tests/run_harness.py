@@ -48,7 +48,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.01.0", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.02.0", {"pollMinutes": 5})
 from streetworks import StreetWorksStore as _SWS
 plug.sw = _SWS("/nonexistent/streetworks.db")   # never the real store in tests
 plug.weather.update(ok=True, warnings=[], next=float("inf"))   # no live Met Office calls in tests

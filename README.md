@@ -112,6 +112,16 @@ With house detection set, house power decides whether the device is on, since op
 
 When the plugin starts, incidents already in progress are recorded without firing triggers, so restarting Indigo doesn't set off your automations. Northern Powergrid doesn't document its `isaffected` field; the plugin reads 1 as "power still off at this postcode". Please open an issue if a monitor disagrees with reality. In an emergency, call **105**.
 
+### Extras on the Power Cut Monitor
+
+- **Weather warnings.** Met Office warnings that name your council area, with *Issued* and *Comes Into Force* triggers filterable by level (yellow, amber, red) and hazard (wind, snow, ice…). Storms are when most power cuts happen.
+- **Spoken summary.** `announcement` is a ready-made sentence for HomePod or notifications, e.g. *"The power is off at home. Northern Powergrid reports a fault and expects power back by 3:30 am."*
+- **Countdown.** `restorationCountdown` ("1 hour 25 minutes") updates every minute.
+- **UPS runtime.** Choose your UPS and its charge state (and its runtime state if it reports one; otherwise the plugin estimates runtime from how fast the charge falls). During a cut, *UPS Won't Last Until Power Returns* fires when runtime plus a safety margin is shorter than the time to the operator's estimated restoration, in time to shut computers and storage down cleanly. *UPS Runtime Low* fires at a set number of minutes regardless.
+- **Device check after power returns.** Needs house power detection. When the power goes, the plugin notes which Indigo devices were healthy and talking regularly. A set time after it returns (default 10 minutes), any that are silent or in error get a status request, then the ones still missing are listed in `devicesNotRecoveredList` and *Devices Not Back After Power Cut* fires. Devices you expect to stay off can be ignored by name.
+- **Calendar.** With the *Calendars & Reminders* plugin, planned power work affecting you is added to a calendar of your choice, with an optional reminder before it starts (both monitors).
+- **Reliability.** Cuts and minutes without power this year and over 12 months, longest and average cut, and supply availability. The *Log Power Supply Reliability Report* menu item lists recent cuts.
+
 ## Gas Works Monitor
 
 Watches **Northern Gas Networks**' posts about gas incidents, emergency repairs and planned mains upgrades. NGN covers the North East, Cumbria and most of Yorkshire. Anything within your chosen radius is reported.
@@ -135,7 +145,7 @@ The receiver needs an always-on machine, a public HTTPS address and a free regis
 ## Plugin settings and menu
 
 - How often to check for power cuts (default 5 minutes; all monitors share one download) and debug logging.
-- Menu: *Update All Devices Now*, *Log Power Cuts Near Each Monitor*, *Log Gas Works Near Each Monitor* and *Toggle Debug Logging*.
+- Menu: *Update All Devices Now*, *Log Power Cuts Near Each Monitor*, *Log Power Supply Reliability Report*, *Log Gas Works Near Each Monitor* and *Toggle Debug Logging*.
 - High-churn states (`lastUpdate`, `forecastData`, `bestWindowStartsIn`, `minutesToRestoration`, `lastPowerCutMinutes`, `lastPowerCutDuration`) are excluded from SQL Logger history automatically.
 
 ## Moving from an earlier plugin
@@ -169,6 +179,7 @@ This plugin uses data from:
 - **Northern Gas Networks**' published works and incident posts.
 - **OpenStreetMap** place lookups via Nominatim, © OpenStreetMap contributors (ODbL).
 - **DfT Street Manager** open data, Open Government Licence v3.
+- **Met Office** weather warnings, © Crown copyright.
 
 UK Gas & Power Grid is independent and isn't affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.
 
