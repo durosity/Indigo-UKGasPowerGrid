@@ -609,4 +609,156 @@
 		</States>
 		<UiDisplayStateId>status</UiDisplayStateId>
 	</Device>
+
+	<Device type="sensor" id="gasWorksMonitor">
+		<Name>Gas Works Monitor</Name>
+		<ConfigUI>
+			<Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true"/>
+			<Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true"/>
+			<Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
+			<Field id="homeLat" type="textfield" defaultValue="" hidden="true"/>
+			<Field id="homeLng" type="textfield" defaultValue="" hidden="true"/>
+			<Field id="sourceNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Gas incidents, emergency repairs and planned mains upgrades posted by Northern Gas Networks (North East, Cumbria and most of Yorkshire). These are news posts, usually a few a month across the whole region, not a live status feed.</Label>
+			</Field>
+			<Field id="sep1" type="separator"/>
+			<Field id="homePostcode" type="textfield" defaultValue="">
+				<Label>Your postcode:</Label>
+			</Field>
+			<Field id="radius" type="textfield" defaultValue="2">
+				<Label>Watch within:</Label>
+			</Field>
+			<Field id="units" type="menu" defaultValue="miles">
+				<Label>Distance units:</Label>
+				<List>
+					<Option value="miles">Miles</Option>
+					<Option value="km">Kilometres</Option>
+				</List>
+			</Field>
+			<Field id="radiusNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Locations come from street and town names in each post, looked up on OpenStreetMap. Some are only known to town level; the "Location Precision" state says which.</Label>
+			</Field>
+			<Field id="sep2" type="separator"/>
+			<Field id="includePlanned" type="checkbox" defaultValue="true">
+				<Label>Include planned mains upgrades:</Label>
+			</Field>
+			<Field id="plannedTurnsOn" type="checkbox" defaultValue="false">
+				<Label>Planned works turn device on:</Label>
+			</Field>
+			<Field id="plannedNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>The device turns on for emergency repairs, incidents and reported supply interruptions nearby. Planned upgrades are mostly roadworks with gas left on, so by default they only show in the states.</Label>
+			</Field>
+			<Field id="soonDays" type="textfield" defaultValue="2">
+				<Label>"Starting soon" notice (days):</Label>
+			</Field>
+		</ConfigUI>
+		<States>
+			<State id="status">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Status</TriggerLabel>
+				<ControlPageLabel>Status</ControlPageLabel>
+			</State>
+			<State id="gasWorksNearby">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Gas Works Nearby (current or upcoming)</TriggerLabel>
+				<ControlPageLabel>Gas Works Nearby</ControlPageLabel>
+			</State>
+			<State id="emergencyNearby">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Emergency Gas Repair Nearby</TriggerLabel>
+				<ControlPageLabel>Emergency Nearby</ControlPageLabel>
+			</State>
+			<State id="supplyOffNearby">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Gas Supply Interruption Nearby</TriggerLabel>
+				<ControlPageLabel>Supply Interruption</ControlPageLabel>
+			</State>
+			<State id="plannedNearby">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Planned Gas Works In Progress Nearby</TriggerLabel>
+				<ControlPageLabel>Planned Works Now</ControlPageLabel>
+			</State>
+			<State id="plannedUpcoming">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Planned Gas Works Upcoming Nearby</TriggerLabel>
+				<ControlPageLabel>Planned Works Upcoming</ControlPageLabel>
+			</State>
+			<State id="worksCount">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>Number of Gas Works Nearby</TriggerLabel>
+				<ControlPageLabel>Works Nearby</ControlPageLabel>
+			</State>
+			<State id="nearestTitle">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Title</TriggerLabel>
+				<ControlPageLabel>Title</ControlPageLabel>
+			</State>
+			<State id="nearestType">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Type</TriggerLabel>
+				<ControlPageLabel>Type</ControlPageLabel>
+			</State>
+			<State id="nearestLocation">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Location</TriggerLabel>
+				<ControlPageLabel>Location</ControlPageLabel>
+			</State>
+			<State id="nearestDistance">
+				<ValueType>Number</ValueType>
+				<TriggerLabel>Distance to Nearest Works</TriggerLabel>
+				<ControlPageLabel>Distance</ControlPageLabel>
+			</State>
+			<State id="nearestPrecision">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Location Precision</TriggerLabel>
+				<ControlPageLabel>Location Precision</ControlPageLabel>
+			</State>
+			<State id="nearestStart">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Start</TriggerLabel>
+				<ControlPageLabel>Start</ControlPageLabel>
+			</State>
+			<State id="nearestEnd">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works End</TriggerLabel>
+				<ControlPageLabel>End</ControlPageLabel>
+			</State>
+			<State id="nearestPosted">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Posted</TriggerLabel>
+				<ControlPageLabel>Posted</ControlPageLabel>
+			</State>
+			<State id="nearestLink">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Nearest Works Link</TriggerLabel>
+				<ControlPageLabel>Link</ControlPageLabel>
+			</State>
+			<State id="nearestSupplyOff">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Nearest Works Mentions Supply Loss</TriggerLabel>
+				<ControlPageLabel>Supply Loss Mentioned</ControlPageLabel>
+			</State>
+			<State id="otherWorks">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Other Gas Works Nearby</TriggerLabel>
+				<ControlPageLabel>Other Works</ControlPageLabel>
+			</State>
+			<State id="feedOk">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>Feed Available</TriggerLabel>
+				<ControlPageLabel>Feed OK</ControlPageLabel>
+			</State>
+			<State id="lastError">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Error</TriggerLabel>
+				<ControlPageLabel>Last Error</ControlPageLabel>
+			</State>
+			<State id="lastUpdate">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Last Update</TriggerLabel>
+				<ControlPageLabel>Last Update</ControlPageLabel>
+			</State>
+		</States>
+		<UiDisplayStateId>status</UiDisplayStateId>
+	</Device>
 </Devices>

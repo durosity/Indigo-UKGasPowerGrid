@@ -1,12 +1,9 @@
 # Roadmap
 
-## Gas (planned; the reason for the rename)
-Each item is to be checked against live data before building.
-- Gas system warnings from National Gas (the gas transmission operator) when supply is tight, the gas counterpart of the electricity Margin Notices.
-- Gas system data (demand, supply, linepack) from the National Gas data portal.
-- Daily gas system average price.
-- Identifying the gas network from the gas supply number (MPRN), if that proves reliable.
-- Local gas supply interruptions. This may not be possible: independent gas transporters' incident searches are CAPTCHA-protected, and an open feed from the gas distribution networks hasn't been confirmed.
+## Gas
+- Gas Works Monitor from Northern Gas Networks' posts shipped in 1.00.8.
+- Next: DfT Street Manager open data (registered; a receiver is ready). It would add exact locations, dates and GTC's own works for both gas and electricity street works.
+- Other gas distribution networks (Cadent, SGN, Wales & West) for nationwide coverage, if they publish similar posts.
 
 ## Power cuts: nationwide coverage
 - Add providers for other operators with open live feeds: UK Power Networks, National Grid Electricity Distribution, SSEN.

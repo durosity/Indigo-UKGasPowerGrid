@@ -47,7 +47,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.7", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.8", {"pollMinutes": 5})
 class Trig:
     def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
 for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
@@ -355,3 +355,65 @@ for v in (243.3, 238.0, 0.0, 202.0, 204.9, 236.0, 199.5, "unavailable", 241.0):
     print(" ", volts(v))
 print(" menu 'Not set' id:", [i for i in plug.distributorList() if i[1] == "Not set"])
 print(" 'none' describes as:", __import__("networks").describe("none"))
+
+
+# ======================================================================
+# Gas Works Monitor (Northern Gas Networks)
+# ======================================================================
+print("\n######## GAS WORKS MONITOR")
+import gas_ngn
+from datetime import date
+HOME = (54.978423, -1.610589)                       # NE1 8QH (Newcastle Civic Centre)
+def W(id, kind, loc, dlat, start_off, end_off, supply=False):
+    t = date.today()
+    return gas_ngn.GasWork(id=id, kind=kind, title=f"{kind.title()} works: {loc}", link=f"https://example/{id}",
+                           posted=datetime.now(timezone.utc), location=loc, postcode="",
+                           start=t + timedelta(days=start_off), end=t + timedelta(days=end_off), supply_off=supply)
+places = {}
+def fake_place(loc):
+    return places.get(loc)
+plug.geocoder.lookup_place = fake_place
+gm = Dev(95, "Gas Monitor", {"homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "radius": "2", "units": "miles", "includePlanned": True, "plannedTurnsOn": False, "soonDays": "2"},
+         "gasWorksMonitor")
+indigo.devices[95] = gm
+plug.deviceStartComm(gm)
+for i, t in enumerate(["gasWorksAnnounced", "gasSupplyOffNearby", "gasPlannedStartingSoon"], start=600):
+    plug.triggerStartProcessing(Trig(i, t, {"deviceId": "any", "includePlanned": True}))
+
+def run_gas(works, label):
+    for w in works:
+        places.setdefault(w.location, {"lat": HOME[0] + places_offset[w.location], "lng": HOME[1], "precision": "street"})
+    gas_ngn.fetch = lambda session, timeout=30, lookback_days=120, ws=works: list(ws)
+    fired.clear(); log.clear(); plug._poll_gas()
+    print(f" {label}\n   status: {gm.states['status']}  | on: {gm.states['onOffState']}  | count: {gm.states['worksCount']}"
+          f"  | emergency {gm.states['emergencyNearby']} supplyOff {gm.states['supplyOffNearby']} planned {gm.states['plannedNearby']}/{gm.states['plannedUpcoming']}")
+    print(f"   fired: {[f for f in fired if f.startswith('gas')]}")
+
+places_offset = {"Grey Street, Newcastle": 0.007, "Shields Road, Byker": 0.015, "Durham Road, Sedgefield": 0.4,
+                 "Northumberland Street, Newcastle": 0.004, "Pilgrim Street, Newcastle": 0.003}
+base = [W(1, "planned", "Shields Road, Byker", 0.015, 5, 40),          # ~1 mi, starts in 5 days
+        W(2, "emergency", "Durham Road, Sedgefield", 0.4, -1, 10)]    # ~28 mi, out of range
+run_gas(base, "1. startup baseline (no events expected)")
+w3 = W(3, "emergency", "Grey Street, Newcastle", 0.007, 0, 7)
+run_gas(base + [w3], "2. new emergency repair 0.5 mi away")
+w4 = W(4, "planned", "Northumberland Street, Newcastle", 0.004, 1, 30)
+run_gas(base + [w3, w4], "3. planned works announced, starting tomorrow")
+run_gas(base + [w3, w4], "4. same again (nothing should repeat)")
+w5 = W(5, "incident", "Pilgrim Street, Newcastle", 0.003, 0, 3, supply=True)
+run_gas(base + [w3, w4, w5], "5. incident with loss of supply")
+run_gas(base, "6. all nearby work finished/removed")
+gas_ngn.fetch = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("timeout"))
+log.clear()
+for _ in range(3): plug._poll_gas()
+print(" feed down x3:", gm.states["feedOk"], [m for l, m in log if l == "error"])
+
+print("\n######## GAS PARSER ON REAL POSTS")
+import json as _json
+real = _json.load(open(os.path.join(HERE, "ngn_sample_2026-12-18.json")))
+parsed = [gas_ngn.parse_post(p) for p in real]
+parsed = [p for p in parsed if p]
+print(" posts parsed:", len(parsed), "| with location:", sum(1 for p in parsed if p.location),
+      "| supply-off:", sum(1 for p in parsed if p.supply_off))
+for p in parsed[:3]:
+    print(f"   {p.kind:9} {p.location[:40]:40} {p.start}..{p.end}")

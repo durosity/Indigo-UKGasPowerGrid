@@ -8,6 +8,10 @@
 		<Name>Log Power Cuts Near Each Monitor</Name>
 		<CallbackMethod>menuLogNearby</CallbackMethod>
 	</MenuItem>
+	<MenuItem id="logGasWorks">
+		<Name>Log Gas Works Near Each Monitor</Name>
+		<CallbackMethod>menuLogGasWorks</CallbackMethod>
+	</MenuItem>
 	<MenuItem id="toggleDebug">
 		<Name>Toggle Debug Logging</Name>
 		<CallbackMethod>menuToggleDebug</CallbackMethod>

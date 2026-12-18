@@ -94,10 +94,21 @@ With house detection set, house power decides whether the device is on, since op
 
 When the plugin starts, incidents already in progress are recorded without firing triggers, so restarting Indigo doesn't set off your automations. Northern Powergrid doesn't document its `isaffected` field; the plugin reads 1 as "power still off at this postcode". Please open an issue if a monitor disagrees with reality. In an emergency, call **105**.
 
+## Gas Works Monitor
+
+Watches **Northern Gas Networks**' posts about gas incidents, emergency repairs and planned mains upgrades. NGN covers the North East, Cumbria and most of Yorkshire. Anything within your chosen radius is reported.
+
+- **Locations.** Taken from each post's title (or a postcode in the post) and looked up on OpenStreetMap. `nearestPrecision` says whether a location is known to street level or only town level.
+- **On/off.** The device turns on for emergency repairs, incidents and reported supply interruptions nearby. Planned upgrades are mostly roadworks with gas left on, so by default they only show in the states (there's an option to have them turn the device on).
+- **States.** status, gasWorksNearby, emergencyNearby, supplyOffNearby, plannedNearby, plannedUpcoming, worksCount, nearestTitle, nearestType, nearestLocation, nearestDistance, nearestPrecision, nearestStart, nearestEnd, nearestPosted, nearestLink, nearestSupplyOff, otherWorks, feedOk, lastError, lastUpdate.
+- **Triggers.** Gas Works Announced Nearby (optionally ignoring planned works), Gas Supply Interruption Nearby, Planned Gas Works Starting Soon.
+
+Be aware this is news, not a live feed. NGN posts a few times a month across its whole region, sometimes after work has started, and genuine supply interruptions are usually handled with letters and door-knocking rather than posts. Treat it as useful early warning, not a guarantee. In a gas emergency, call **0800 111 999**.
+
 ## Plugin settings and menu
 
 - How often to check for power cuts (default 5 minutes; all monitors share one download) and debug logging.
-- Menu: *Update All Devices Now*, *Log Power Cuts Near Each Monitor* and *Toggle Debug Logging*.
+- Menu: *Update All Devices Now*, *Log Power Cuts Near Each Monitor*, *Log Gas Works Near Each Monitor* and *Toggle Debug Logging*.
 - High-churn states (`lastUpdate`, `forecastData`, `bestWindowStartsIn`, `minutesToRestoration`, `lastPowerCutMinutes`, `lastPowerCutDuration`) are excluded from SQL Logger history automatically.
 
 ## Moving from an earlier plugin
@@ -127,6 +138,8 @@ This plugin uses data from:
 - **Elexon Insights (BMRS)**.
 - **Northern Powergrid Open Data**, under the Northern Powergrid Open Data Licence.
 - **[postcodes.io](https://postcodes.io)**, using Ordnance Survey, Royal Mail and ONS data.
+- **Northern Gas Networks**' published works and incident posts.
+- **OpenStreetMap** place lookups via Nominatim, © OpenStreetMap contributors (ODbL).
 
 UK Gas & Power Grid is independent and isn't affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.
 

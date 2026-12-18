@@ -204,4 +204,40 @@
 			</Field>
 		</ConfigUI>
 	</Event>
+	<Event id="gasWorksAnnounced">
+		<Name>Gas Works Announced Nearby</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="gasMonitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="includePlanned" type="checkbox" defaultValue="true">
+				<Label>Include planned works:</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="gasSupplyOffNearby">
+		<Name>Gas Supply Interruption Nearby</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="gasMonitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires when a nearby Northern Gas Networks post describes a loss of gas supply (and doesn't say supplies are unaffected).</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="gasPlannedStartingSoon">
+		<Name>Planned Gas Works Starting Soon</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="gasMonitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once per job, the number of days before it starts that's set in the monitor.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
 </Events>

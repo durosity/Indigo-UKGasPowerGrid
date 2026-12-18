@@ -29,6 +29,8 @@ import indigo  # noqa
 import requests
 
 from grid_data import GridData, GridDataError, best_window, outward_code
+import gas_ngn
+from geocode import Geocoder
 from networks import describe as describe_network, menu_items as network_menu_items
 from npg_network import NetworkDataError, NpgNetwork
 from matching import (OFF, PLANNED_OFF, PLANNED_UPCOMING, RESTORED,
@@ -46,7 +48,10 @@ NPG_REGIONS = ("North East", "Yorkshire and The Humber")
 SQL_IGNORE = {
     "powerCutMonitor": "lastUpdate,minutesToRestoration,minutesToRestoration.ui,lastPowerCutMinutes,lastPowerCutDuration",
     "gridIntensity": "lastUpdate,forecastData,bestWindowStartsIn,bestWindowStartsIn.ui",
+    "gasWorksMonitor": "lastUpdate",
 }
+GAS_POLL_MIN_DEFAULT = 30       # NGN posts a few times a month; no need to check often
+GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
 AREA_RETRY_SECS = 15 * 60
@@ -88,6 +93,16 @@ class Plugin(indigo.PluginBase):
         self.npg = NpgNetwork(self.session)
         self.inc_areas = {}     # incident ref -> substation area (or None)
         self.area_logged = ""   # last substation-lookup error logged (logged once)
+        self.gas_rt = {}        # gas monitor dev.id -> event memory
+        self.gas_feed = {"works": [], "ok": False, "fetched": None, "fails": 0, "error": "", "logged": False}
+        self.gas_coords = {}    # NGN post id -> {"lat","lng","precision"} or None
+        self.next_gas_poll = 0
+        try:
+            geo_cache = json.loads(pluginPrefs.get("geoCache", "{}") or "{}")
+        except ValueError:
+            geo_cache = {}
+        self.geocoder = Geocoder(self.session, f"Indigo-UKGasPowerGrid/{pluginVersion} "
+                                 "(+https://github.com/durosity/Indigo-UKGasPowerGrid)", cache=geo_cache)
         try:
             self.history = json.loads(pluginPrefs.get("history", "{}") or "{}")
         except ValueError:
@@ -109,6 +124,11 @@ class Plugin(indigo.PluginBase):
     def deviceStartComm(self, dev):
         dev.stateListOrDisplayStateIdChanged()
         self._set_sql_ignore(dev)
+        if dev.deviceTypeId == "gasWorksMonitor":
+            self.gas_rt[dev.id] = {"baseline": False, "seen": set(), "supply": set(), "soon": set()}
+            self.next_gas_poll = 0
+            self.logger.debug(f"{dev.name}: started")
+            return
         if dev.deviceTypeId == "gridIntensity":
             # regional_ok: once regional data has worked for this postcode, a later regional
             # failure keeps the last values instead of flipping to national (which would
@@ -139,6 +159,7 @@ class Plugin(indigo.PluginBase):
         for ids in self.house_watch.values():
             ids.discard(dev.id)
         self.grid_rt.pop(dev.id, None)
+        self.gas_rt.pop(dev.id, None)
 
     def triggerStartProcessing(self, trigger):
         self.triggers[trigger.id] = trigger
@@ -152,6 +173,12 @@ class Plugin(indigo.PluginBase):
                 if time.time() >= self.next_poll:
                     self._poll_all()
                     self.next_poll = time.time() + self._poll_seconds()
+                if self.gas_rt and time.time() >= self.next_gas_poll:
+                    try:
+                        self._poll_gas()
+                    except Exception:
+                        self.logger.exception("Gas works check failed")
+                    self.next_gas_poll = time.time() + self._gas_poll_seconds()
                 for dev_id, rt in list(self.grid_rt.items()):
                     if time.time() < rt["next"]:
                         continue
@@ -230,6 +257,9 @@ class Plugin(indigo.PluginBase):
         items += [(str(d.id), d.name) for d in indigo.devices.iter("self.powerCutMonitor")]
         return items
 
+    def gasMonitorListWithAny(self, filter="", valuesDict=None, typeId="", targetId=0):
+        return [("any", "Any gas monitor")] + [(str(d.id), d.name) for d in indigo.devices.iter("self.gasWorksMonitor")]
+
     def houseDeviceList(self, filter="", valuesDict=None, typeId="", targetId=0):
         items = [(d.name, str(d.id)) for d in indigo.devices.iter()
                  if d.pluginId != self.pluginId and d.id != targetId]
@@ -250,6 +280,8 @@ class Plugin(indigo.PluginBase):
     def validateDeviceConfigUi(self, valuesDict, typeId, devId):
         if typeId == "gridIntensity":
             return self._validate_grid(valuesDict)
+        if typeId == "gasWorksMonitor":
+            return self._validate_gas(valuesDict)
         errors = indigo.Dict()
         net = describe_network(valuesDict.get("distributorId", ""))
         if net and not net["independent"] and net["provider"] != valuesDict.get("provider"):
@@ -331,6 +363,7 @@ class Plugin(indigo.PluginBase):
     def closedDeviceConfigUi(self, valuesDict, userCancelled, typeId, devId):
         if not userCancelled:
             self.next_poll = 0
+            self.next_gas_poll = 0
             if devId in self.runtime:
                 try:
                     dev = indigo.devices[devId]
@@ -668,6 +701,252 @@ class Plugin(indigo.PluginBase):
 
         rt.update(off=now_off, etr=now_etr, upcoming=now_upcoming)
 
+
+    # ------------------------------------------------------------------
+    # Gas Works Monitor (Northern Gas Networks posts)
+    # ------------------------------------------------------------------
+    def _gas_poll_seconds(self):
+        try:
+            mins = int(self.pluginPrefs.get("gasPollMinutes", GAS_POLL_MIN_DEFAULT))
+        except (TypeError, ValueError):
+            mins = GAS_POLL_MIN_DEFAULT
+        return max(15, min(240, mins)) * 60
+
+    def _validate_gas(self, valuesDict):
+        errors = indigo.Dict()
+        home = normalise_postcode(valuesDict.get("homePostcode", ""))
+        if not POSTCODE_RE.match(home):
+            errors["homePostcode"] = "Enter a full UK postcode, e.g. SW1A 1AA."
+        else:
+            found = self._lookup_postcode(home)
+            if found is None:
+                errors["homePostcode"] = "Couldn't look up that postcode just now. Check your connection and try again."
+            elif found is False:
+                errors["homePostcode"] = "That postcode wasn't found. Check it and try again."
+            else:
+                valuesDict["homeLat"] = str(found["latitude"])
+                valuesDict["homeLng"] = str(found["longitude"])
+                valuesDict["homePostcode"] = pretty_postcode(home)
+        try:
+            radius = float(valuesDict.get("radius", "2") or 0)
+            if not 0.1 <= radius <= 50:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["radius"] = "Enter a distance from 0.1 to 50."
+        try:
+            days = int(valuesDict.get("soonDays", "2") or 0)
+            if not 0 <= days <= 30:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["soonDays"] = "Enter a whole number of days from 0 to 30."
+        if errors:
+            return False, valuesDict, errors
+        valuesDict["address"] = valuesDict["homePostcode"]
+        return True, valuesDict
+
+    def _gas_locate(self, work):
+        """Coordinates for a work, from a postcode in the post or its title place. Cached."""
+        if work.id in self.gas_coords:
+            return self.gas_coords[work.id]
+        where = None
+        if work.postcode:
+            found = self._lookup_postcode(normalise_postcode(work.postcode))
+            if found:
+                where = {"lat": found["latitude"], "lng": found["longitude"], "precision": "postcode"}
+        if where is None and work.location:
+            hit = self.geocoder.lookup_place(work.location)   # may raise on network errors
+            if hit:
+                where = {"lat": hit["lat"], "lng": hit["lng"], "precision": hit["precision"]}
+        self.gas_coords[work.id] = where
+        return where
+
+    def _save_geo_cache(self):
+        cache = self.geocoder.cache
+        if len(cache) > GEO_CACHE_MAX:
+            for k in list(cache)[:len(cache) - GEO_CACHE_MAX]:
+                del cache[k]
+        self.pluginPrefs["geoCache"] = json.dumps(cache)
+
+    def _poll_gas(self):
+        monitors = [indigo.devices[i] for i in list(self.gas_rt) if i in indigo.devices]
+        monitors = [d for d in monitors if d.enabled and d.configured]
+        if not monitors:
+            return
+        feed = self.gas_feed
+        try:
+            works = gas_ngn.fetch(self.session)
+        except Exception as exc:
+            feed["fails"] += 1
+            feed["ok"] = False
+            feed["error"] = f"Northern Gas Networks: {exc.__class__.__name__}"
+            if feed["fails"] >= FAILS_BEFORE_ERROR and not feed["logged"]:
+                self.logger.error(f"{feed['error']} (failed {feed['fails']} times in a row; will keep trying)")
+                feed["logged"] = True
+            for dev in monitors:
+                dev.updateStatesOnServer([{"key": "feedOk", "value": False},
+                                          {"key": "lastError", "value": feed["error"]}])
+            return
+        if feed["logged"]:
+            self.logger.info("Northern Gas Networks feed is back")
+        feed.update(works=works, ok=True, fetched=datetime.now(timezone.utc), fails=0, error="", logged=False)
+        today = datetime.now().date()
+        live = [w for w in works if w.end >= today]
+        for w in live:
+            try:
+                self._gas_locate(w)
+            except Exception as exc:
+                self.logger.debug(f"Gas works location lookup failed for '{w.location}': {exc}")
+                break           # try the rest next time; nothing is cached for this one
+        self._save_geo_cache()
+        self.logger.debug(f"Northern Gas Networks: {len(works)} recent posts, {len(live)} current or upcoming")
+        for dev in monitors:
+            try:
+                self._update_gas(dev, live, today)
+            except Exception:
+                self.logger.exception(f"{dev.name}: error updating")
+
+    def _gas_matches(self, dev, live, today):
+        p = dev.pluginProps
+        try:
+            lat, lng = float(p.get("homeLat")), float(p.get("homeLng"))
+            radius = float(p.get("radius", 2) or 2)
+        except (TypeError, ValueError):
+            return []
+        if p.get("units", "miles") == "miles":
+            radius *= KM_PER_MILE
+        include_planned = p.get("includePlanned", True)
+        out = []
+        for w in live:
+            if w.kind == "planned" and not include_planned:
+                continue
+            where = self.gas_coords.get(w.id)
+            if not where:
+                continue
+            km = haversine_km(lat, lng, where["lat"], where["lng"])
+            if km > radius:
+                continue
+            state = "current" if w.start <= today else "upcoming"
+            out.append((w, km, where["precision"], state))
+        # emergencies and incidents first, then current before upcoming, then nearest
+        out.sort(key=lambda m: (m[0].kind == "planned", m[3] != "current", m[1]))
+        return out
+
+    @staticmethod
+    def _day(d):
+        return d.strftime("%a %d %b") if d else ""
+
+    def _update_gas(self, dev, live, today):
+        rt = self.gas_rt.get(dev.id)
+        matches = self._gas_matches(dev, live, today)
+        current = [m for m in matches if m[3] == "current"]
+        emergency = [m for m in current if m[0].kind != "planned"]
+        planned_now = [m for m in current if m[0].kind == "planned"]
+        upcoming = [m for m in matches if m[3] == "upcoming"]
+        supply = [m for m in current if m[0].supply_off]
+        planned_on = dev.pluginProps.get("plannedTurnsOn", False)
+        on = bool(emergency or supply) or (planned_on and bool(planned_now))
+
+        states = [
+            {"key": "gasWorksNearby", "value": bool(matches)},
+            {"key": "emergencyNearby", "value": bool(emergency)},
+            {"key": "supplyOffNearby", "value": bool(supply)},
+            {"key": "plannedNearby", "value": bool(planned_now)},
+            {"key": "plannedUpcoming", "value": bool(upcoming)},
+            {"key": "worksCount", "value": len(matches)},
+            {"key": "otherWorks", "value": "; ".join(f"{m[0].location or m[0].title} ({m[0].kind})" for m in matches[1:])},
+            {"key": "feedOk", "value": True},
+            {"key": "lastError", "value": ""},
+            {"key": "lastUpdate", "value": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+        ]
+        if matches:
+            w, km, precision, state = matches[0]
+            dist, dist_ui = self._distance_for(dev, km)
+            kind = {"incident": "Gas incident", "emergency": "Emergency gas repair", "planned": "Planned gas works"}[w.kind]
+            if supply:
+                status = f"Gas supply interruption {dist_ui} away"
+            elif state == "upcoming":
+                status = f"{kind} from {self._day(w.start)}, {dist_ui} away"
+            else:
+                status = f"{kind} {dist_ui} away"
+                if w.kind == "planned":
+                    status += f", until {self._day(w.end)}"
+            if len(matches) > 1:
+                status += f" (+{len(matches) - 1} more)"
+            states += [
+                {"key": "nearestTitle", "value": w.title},
+                {"key": "nearestType", "value": kind},
+                {"key": "nearestLocation", "value": w.location},
+                {"key": "nearestDistance", "value": dist, "uiValue": dist_ui},
+                {"key": "nearestPrecision", "value": {"street": "Street", "postcode": "Postcode",
+                                                      "area": "Approximate (town or area)"}.get(precision, precision)},
+                {"key": "nearestStart", "value": self._day(w.start)},
+                {"key": "nearestEnd", "value": self._day(w.end)},
+                {"key": "nearestPosted", "value": self._when(w.posted)},
+                {"key": "nearestLink", "value": w.link},
+                {"key": "nearestSupplyOff", "value": bool(w.supply_off)},
+            ]
+        else:
+            status = "No gas works nearby"
+            states += [{"key": k, "value": ""} for k in ("nearestTitle", "nearestType", "nearestLocation",
+                       "nearestPrecision", "nearestStart", "nearestEnd", "nearestPosted", "nearestLink")]
+            states += [{"key": "nearestDistance", "value": 0.0, "uiValue": ""},
+                       {"key": "nearestSupplyOff", "value": False}]
+        states.append({"key": "status", "value": status})
+        dev.updateStatesOnServer(states)
+        self._set_on(dev, on, labels=("gas works", "clear"))
+        self._gas_events(dev, rt, matches, supply, upcoming, today)
+
+    def _gas_events(self, dev, rt, matches, supply, upcoming, today):
+        if rt is None:
+            return
+        ids = {m[0].id for m in matches}
+        supply_ids = {m[0].id for m in supply}
+        if not rt["baseline"]:
+            rt.update(baseline=True, seen=ids, supply=supply_ids)
+            return
+        for w, km, _p, _s in matches:
+            if w.id in rt["seen"]:
+                continue
+            _, d = self._distance_for(dev, km)
+            self.logger.info(f"{dev.name}: {w.title} ({d} away)")
+            for trigger in list(self.triggers.values()):
+                if trigger.pluginTypeId != "gasWorksAnnounced":
+                    continue
+                tp = trigger.pluginProps
+                if tp.get("deviceId", "any") not in ("any", str(dev.id)):
+                    continue
+                if w.kind == "planned" and not tp.get("includePlanned", True):
+                    continue
+                indigo.trigger.execute(trigger)
+        for w in [m[0] for m in supply if m[0].id not in rt["supply"]]:
+            self.logger.warning(f"{dev.name}: gas supply interruption reported nearby: {w.title}")
+            self._fire_simple("gasSupplyOffNearby", dev)
+        try:
+            soon_days = int(dev.pluginProps.get("soonDays", 2))
+        except (TypeError, ValueError):
+            soon_days = 2
+        for w, _km, _p, _s in upcoming:
+            if w.kind == "planned" and 0 <= (w.start - today).days <= soon_days and w.id not in rt["soon"]:
+                rt["soon"].add(w.id)
+                self.logger.info(f"{dev.name}: planned gas works start {self._day(w.start)}: {w.title}")
+                self._fire_simple("gasPlannedStartingSoon", dev)
+        rt.update(seen=rt["seen"] | ids, supply=supply_ids)
+
+    def menuLogGasWorks(self):
+        today = datetime.now().date()
+        live = [w for w in self.gas_feed["works"] if w.end >= today]
+        if not self.gas_feed["ok"]:
+            self.logger.info("No gas works data yet")
+            return
+        self.logger.info(f"Northern Gas Networks: {len(live)} current or upcoming works across its region")
+        for dev in [indigo.devices[i] for i in list(self.gas_rt) if i in indigo.devices]:
+            matches = self._gas_matches(dev, live, today)
+            self.logger.info(f"{dev.name}: {len(matches)} within range")
+            for w, km, precision, state in matches:
+                _, d = self._distance_for(dev, km)
+                self.logger.info(f"   {w.kind:9} {state:8} {d:>8}  {self._day(w.start)} to {self._day(w.end)}  "
+                                 f"{w.title}  [{precision}]  {w.link}")
+
     # ------------------------------------------------------------------
     # Network model: distributor and substation areas
     # ------------------------------------------------------------------
@@ -868,8 +1147,8 @@ class Plugin(indigo.PluginBase):
         return [{"key": "housePower", "value": "unknown" if house is None else "off" if house else "on"},
                 {"key": "diagnosis", "value": text}]
 
-    def _set_on(self, dev, on):
-        dev.updateStateOnServer("onOffState", on, uiValue="power cut" if on else "clear")
+    def _set_on(self, dev, on, labels=("power cut", "clear")):
+        dev.updateStateOnServer("onOffState", on, uiValue=labels[0] if on else labels[1])
         dev.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped if on
                                      else indigo.kStateImageSel.SensorOff)
 
@@ -1306,7 +1585,9 @@ class Plugin(indigo.PluginBase):
 
     def actionControlUniversal(self, action, dev):
         if action.deviceAction == indigo.kUniversalAction.RequestStatus:
-            if dev.id in self.grid_rt:
+            if dev.id in self.gas_rt:
+                self.next_gas_poll = 0
+            elif dev.id in self.grid_rt:
                 self.grid_rt[dev.id]["next"] = 0
             else:
                 self.next_poll = 0
@@ -1314,6 +1595,7 @@ class Plugin(indigo.PluginBase):
     def menuRefreshAll(self):
         self.logger.info("Updating all devices now")
         self.next_poll = 0
+        self.next_gas_poll = 0
         for rt in self.grid_rt.values():
             rt["next"] = 0
 

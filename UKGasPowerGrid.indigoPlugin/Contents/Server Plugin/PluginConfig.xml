@@ -12,6 +12,12 @@
 	<Field id="npgKeyNote" type="label" fontSize="small" fontColor="darkgray">
 		<Label>Optional. Enables substation-area matching on Power Cut Monitors. Get one free: sign in at northernpowergrid.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key ("Browse all datasets" is enough).</Label>
 	</Field>
+	<Field id="gasPollMinutes" type="textfield" defaultValue="30">
+		<Label>Check for gas works every (minutes):</Label>
+	</Field>
+	<Field id="gasPollNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>15 to 240. Northern Gas Networks posts a few times a month, so 30 is plenty.</Label>
+	</Field>
 	<Field id="sep1" type="separator"/>
 	<Field id="sourceNote" type="label" fontSize="small" fontColor="darkgray">
 		<Label>Data: Carbon Intensity API (NESO), Elexon Insights (BMRS), Northern Powergrid Open Data and postcodes.io. UK Gas &amp; Power Grid is independent and not affiliated with National Grid, NESO, Elexon, UK Power Networks, Northern Powergrid or any other network operator.</Label>

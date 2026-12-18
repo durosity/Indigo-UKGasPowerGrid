@@ -2,6 +2,17 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.00.8 (2026-12-18)
+
+**Gas Works Monitor** (new device)
+- Watches the incidents, emergency repairs and planned mains upgrades that Northern Gas Networks posts for its region (North East, Cumbria and most of Yorkshire), and reports anything within your chosen radius.
+- Locations are read from each post's title, or from a postcode in the post, and looked up on OpenStreetMap. Lookups are limited to NGN's region and cached, so each place is only looked up once. The `nearestPrecision` state says whether a location is known to street or only town level.
+- Works windows are read from dates written in each post. A loss of supply is only flagged when a post describes one and doesn't also say supplies are unaffected.
+- Turns on for emergency repairs, incidents and supply interruptions nearby. Planned upgrades are shown in states, and can optionally turn it on too.
+- Triggers: Gas Works Announced Nearby, Gas Supply Interruption Nearby, Planned Gas Works Starting Soon.
+- Menu: *Log Gas Works Near Each Monitor*. Setting: how often to check (default 30 minutes).
+- These are news posts, usually a few a month across NGN's whole region, not a live status feed.
+
 ## 1.00.7 (2026-12-14)
 
 **Power Cut Monitor**
