@@ -411,6 +411,19 @@
 			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
 				<Label>House power off turns device on:</Label>
 			</Field>
+			<Field id="sepCal" type="separator"/>
+			<Field id="calendarName" type="textfield" defaultValue="">
+				<Label>Add planned works to calendar:</Label>
+			</Field>
+			<Field id="reminderList" type="textfield" defaultValue="">
+				<Label>Reminder list:</Label>
+			</Field>
+			<Field id="reminderHoursBefore" type="textfield" defaultValue="12">
+				<Label>Remind me (hours before):</Label>
+			</Field>
+			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional. Needs the Calendars &amp; Reminders plugin. Enter a calendar and/or reminder list name exactly as it appears in Calendar or Reminders; each planned job is added once. Leave blank to skip.</Label>
+			</Field>
 			<Field id="deviceCheck" type="checkbox" defaultValue="true">
 				<Label>Check devices after power returns:</Label>
 			</Field>
@@ -822,6 +835,19 @@
 			</Field>
 			<Field id="soonDays" type="textfield" defaultValue="2">
 				<Label>"Starting soon" notice (days):</Label>
+			</Field>
+			<Field id="sepCal" type="separator"/>
+			<Field id="calendarName" type="textfield" defaultValue="">
+				<Label>Add planned works to calendar:</Label>
+			</Field>
+			<Field id="reminderList" type="textfield" defaultValue="">
+				<Label>Reminder list:</Label>
+			</Field>
+			<Field id="reminderHoursBefore" type="textfield" defaultValue="12">
+				<Label>Remind me (hours before):</Label>
+			</Field>
+			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional. Needs the Calendars &amp; Reminders plugin. Enter a calendar and/or reminder list name exactly as it appears in Calendar or Reminders; each planned job is added once. Leave blank to skip.</Label>
 			</Field>
 		</ConfigUI>
 		<States>

@@ -60,7 +60,8 @@ TICK_SECS = 60                  # restoration countdown refresh
 UPS_MIN_SAMPLE_SECS = 5 * 60    # watch the charge this long before estimating runtime
 UPS_MIN_DROP = 1.0              # ...and for at least this many % of drop
 RECHECK_SECS = 5 * 60           # device check: second look after nudging stragglers
-ACTIVE_WINDOW = timedelta(hours=1)   # a device "talks regularly" if heard from in this window before the cut           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
+ACTIVE_WINDOW = timedelta(hours=1)
+CALENDAR_PLUGIN = "com.durosity.indigo.calendar"      # Calendars & Reminders   # a device "talks regularly" if heard from in this window before the cut           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -111,6 +112,10 @@ class Plugin(indigo.PluginBase):
         self.weather = {"warnings": [], "ok": False, "next": 0, "fails": 0, "logged": False}
         self.districts = {}     # power monitor dev.id -> council area (postcodes.io admin_district)
         self.next_tick = 0
+        try:
+            self.calendar_done = json.loads(pluginPrefs.get("calendarDone", "{}") or "{}")
+        except ValueError:
+            self.calendar_done = {}
         self.sw = StreetWorksStore(pluginPrefs.get("streetworksDb", SW_DEFAULT_PATH))
         try:
             geo_cache = json.loads(pluginPrefs.get("geoCache", "{}") or "{}")
@@ -610,6 +615,12 @@ class Plugin(indigo.PluginBase):
                        "value": self._announce(dev, house, off, planned_off, upcoming, nearby, provider, states)})
 
         self._handle_events(dev, rt, off + planned_off, upcoming, now)
+        for m in [x for x in planned_off + upcoming if x.counts]:
+            inc = m.incident
+            self._add_to_calendar(dev, inc.reference, f"Planned power cut ({provider.name if provider else 'electricity'})",
+                                  inc.logged, inc.etr, all_day=False,
+                                  where=dev.pluginProps.get("homePostcode", ""),
+                                  reminder=f"Planned power cut {self._say_time(inc.logged)}: charge devices and check the UPS")
         states += self._history_states(dev)
         dev.updateStatesOnServer(states)
         self._set_on(dev, on)
@@ -1008,6 +1019,11 @@ class Plugin(indigo.PluginBase):
         dev.updateStatesOnServer(states)
         self._set_on(dev, on, labels=("gas works", "clear"))
         self._gas_events(dev, rt, matches, supply, upcoming, today)
+        for w, _km, _prec, _state in [m for m in matches if m[0].kind == "planned"]:
+            start = datetime.combine(w.start, datetime.min.time()).astimezone()
+            end = datetime.combine(w.end or w.start, datetime.min.time()).astimezone()
+            self._add_to_calendar(dev, str(w.id), f"Gas works: {w.location or w.title}", start, end, all_day=True,
+                                  where=w.location, reminder=f"Gas works nearby from {self._day(w.start)}: {w.location or w.title}")
 
     def _gas_events(self, dev, rt, matches, supply, upcoming, today):
         if rt is None:
@@ -1059,6 +1075,70 @@ class Plugin(indigo.PluginBase):
                 _, d = self._distance_for(dev, km)
                 self.logger.info(f"   {w.kind:9} {state:8} {d:>8}  {self._day(w.start)} to {self._day(w.end)}  "
                                  f"{w.title}  [{precision}]  {w.link}")
+
+    # ------------------------------------------------------------------
+    # Planned works into Calendars & Reminders
+    # ------------------------------------------------------------------
+    def _calendar_plugin(self):
+        try:
+            plugin = indigo.server.getPlugin(CALENDAR_PLUGIN)
+            return plugin if plugin.isEnabled() else None
+        except Exception:
+            return None
+
+    def _add_to_calendar(self, dev, ref, title, start, end, all_day, where, reminder):
+        """Once per job: a calendar event and/or a reminder, via the Calendars & Reminders plugin."""
+        p = dev.pluginProps
+        calendar = p.get("calendarName", "").strip()
+        rlist = p.get("reminderList", "").strip()
+        if not (calendar or rlist) or not start:
+            return
+        done = self.calendar_done.setdefault(str(dev.id), [])
+        if ref in done:
+            return
+        plugin = self._calendar_plugin()
+        if plugin is None:
+            if not getattr(self, "_calendar_warned", False):
+                self.logger.warning("Calendar entries need the Calendars & Reminders plugin installed and enabled")
+                self._calendar_warned = True
+            return
+        start_l = start.astimezone()
+        end_l = (end or start + timedelta(hours=4)).astimezone()
+        ok = True
+        if calendar:
+            props = {"targetCalendar": calendar, "eventName": title, "allDay": all_day,
+                     "startDate": start_l.strftime("%Y-%m-%d"), "endDate": end_l.strftime("%Y-%m-%d"),
+                     "startTime": "" if all_day else start_l.strftime("%H:%M"),
+                     "endTime": "" if all_day else end_l.strftime("%H:%M"), "location": where or ""}
+            try:
+                plugin.executeAction("createEvent", props=props)
+                self.logger.info(f"{dev.name}: added to calendar '{calendar}': {title} {self._when(start)}")
+            except Exception as exc:
+                ok = False
+                self.logger.warning(f"{dev.name}: couldn't add '{title}' to calendar '{calendar}': {exc}")
+        if rlist:
+            try:
+                hours = float(p.get("reminderHoursBefore", 12) or 12)
+            except (TypeError, ValueError):
+                hours = 12.0
+            due = start_l - timedelta(hours=hours)
+            if due < datetime.now().astimezone():
+                due = datetime.now().astimezone() + timedelta(minutes=5)
+            props = {"targetList": rlist, "reminderName": reminder, "hasDueDate": True,
+                     "dueDate": due.strftime("%Y-%m-%d"), "dueTime": due.strftime("%H:%M"),
+                     "priority": 0, "notes": f"{title}, {self._when(start)}. Added by UK Gas & Power Grid ({ref})."}
+            try:
+                result = plugin.executeAction("createReminder", props=props)
+                if isinstance(result, dict) and result.get("success") is False:
+                    raise RuntimeError(result.get("error") or "refused")
+                self.logger.info(f"{dev.name}: reminder added to '{rlist}' for {self._when(due)}")
+            except Exception as exc:
+                ok = False
+                self.logger.warning(f"{dev.name}: couldn't add reminder to '{rlist}': {exc}")
+        if ok:
+            done.append(ref)
+            self.calendar_done[str(dev.id)] = done[-200:]
+            self.pluginPrefs["calendarDone"] = json.dumps(self.calendar_done)
 
     # ------------------------------------------------------------------
     # Device check after power returns

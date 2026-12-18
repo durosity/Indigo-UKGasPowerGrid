@@ -779,3 +779,40 @@ slow.lastSuccessfulComm = datetime.now() + timedelta(minutes=15)      # the nudg
 rt["dc_due"] = time.time() - 1; fired.clear(); log.clear(); plug._tick_countdowns()
 print(" second check ->", dc.states["deviceCheckStatus"], "| count", dc.states["devicesNotRecovered"], "| fired", [f for f in fired if f.startswith("devices")])
 print("   log:", [m for l, m in log if l in ("warning", "info")])
+
+
+# ======================================================================
+# Planned works -> Calendars & Reminders
+# ======================================================================
+print("\n######## CALENDAR")
+cal_calls = []
+class FakeCal:
+    enabled = True
+    def isEnabled(self): return self.enabled
+    def executeAction(self, action, props=None):
+        cal_calls.append((action, dict(props)))
+        return {"success": True, "reminderId": "R1"} if action == "createReminder" else None
+fakecal = FakeCal()
+indigo.server = types.SimpleNamespace(getPlugin=lambda pid: fakecal if pid == "com.durosity.indigo.calendar" else None)
+cm = Dev(103, "Calendar Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "radius": "0", "units": "miles", "extraPostcodes": "", "includePlanned": False, "houseDevice": "none",
+         "streetWorksRadius": "0", "distributorId": "none", "weatherWarnings": False,
+         "calendarName": "Home", "reminderList": "Household", "reminderHoursBefore": "12"})
+indigo.devices[103] = cm; plug.deviceStartComm(cm)
+job = at_home(base_inc, planned=True, start_off=2, ref="PPCR-CAL-1", etr_mins=2 * 24 * 60 + 240)
+feed(job); cal_calls.clear(); plug._poll_all()
+for a, pr in cal_calls:
+    print(f"  {a}: " + ", ".join(f"{k}={v!r}" for k, v in pr.items() if k != "notes"))
+cal_calls.clear(); plug._poll_all()
+print("  second poll (no duplicates):", cal_calls)
+plug.deviceStartComm(cm); plug._poll_all()
+print("  after a device restart (still none):", cal_calls)
+fakecal.enabled = False; plug._calendar_warned = False
+feed(at_home(base_inc, planned=True, start_off=4, ref="PPCR-CAL-2")); log.clear(); plug._poll_all()
+print("  calendar plugin disabled:", [m for l, m in log if l == "warning"], "| remembered as done:", "PPCR-CAL-2" in plug.calendar_done.get("103", []))
+fakecal.enabled = True
+# gas: planned works within radius go in as all-day events
+gm.pluginProps.update({"calendarName": "Home", "reminderList": ""})
+plug.sw = StreetWorksStore(swdb)
+cal_calls.clear(); plug._poll_gas(fetch=False)
+print("  gas planned works:", [(a, pr["eventName"], pr["allDay"], pr["startDate"], pr["endDate"]) for a, pr in cal_calls])
