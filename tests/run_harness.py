@@ -638,3 +638,51 @@ wx(other + [shift(ne, 30, 45)], "3. same again")
 wx(other + [shift(ne, -1, 14)], "4. it comes into force")
 wx(other, "5. it ends")
 print(" disabled monitor:", (lambda d: (d.pluginProps.update({"weatherWarnings": False}), plug._poll_all(), d.states["weatherWarningSummary"])[2])(wm))
+
+
+# ======================================================================
+# Spoken summary + restoration countdown
+# ======================================================================
+print("\n######## SPOKEN SUMMARY")
+ups.states["onBattery"] = False
+sm = Dev(99, "Summary Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "homeDistrict": "Newcastle upon Tyne", "radius": "1", "units": "miles", "extraPostcodes": "", "includePlanned": False,
+         "houseDevice": "50", "houseState": "onBattery", "houseOffValue": "true", "houseMode": "equals", "houseOffTurnsOn": True,
+         "idnoContact": "", "streetWorksRadius": "0", "distributorId": "27", "weatherWarnings": True})
+indigo.devices[99] = sm; plug.deviceStartComm(sm)
+plug.weather["warnings"] = []
+base_inc = copy.deepcopy([r for r in rows if r["reference"] == "INCD-848257-A"])
+def at_home(rowset, pc="NE1 8QH", etr_mins=95, ref="INCD-HOME-1", planned=False, start_off=0):
+    out = copy.deepcopy(rowset)
+    for r in out:
+        r["reference"] = ref; r["postcode"] = [pc]; r["lat"], r["lng"] = HOME[0], HOME[1]
+        r["estimatedtimetillresolution"] = (datetime.now(timezone.utc) + timedelta(minutes=etr_mins)).isoformat()
+        if planned:
+            r["natureofoutage"] = "Planned Work on System"; r["isaffected"] = 0 if start_off > 0 else 1
+            r["loggedtime"] = (datetime.now(timezone.utc) + timedelta(days=start_off)).isoformat()
+    return out
+def say(label, data, house=None):
+    if house is not None:
+        ups_set(house)
+    feed(data); plug._poll_all()
+    print(f" {label:34} -> {sm.states['announcement']}")
+    if sm.states.get("restorationCountdown"):
+        print(f" {'':34}    countdown: {sm.states['restorationCountdown']}")
+say("nothing happening", [], house=False)
+say("house off, not reported", [], house=True)
+say("house off, reported, ETR 95 min", at_home(base_inc), house=True)
+say("house back, operator still lists it", at_home(base_inc), house=False)
+plug.runtime[99]["house"] = None; sm.pluginProps["houseDevice"] = "none"; plug._register_house(sm)
+say("no UPS set, cut at postcode", at_home(base_inc))
+say("planned work in 3 days", at_home(base_inc, planned=True, start_off=3, ref="PPCR-SAY-1"))
+far = at_home(base_inc, pc="NE1 9ZZ"); [r.update(lat=HOME[0] + 0.006) for r in far]
+say("LV fault 0.4 mi away", far)
+plug.weather["warnings"] = [shift(ne, -1, 10)]
+say("quiet + amber wind in force", [])
+plug.weather["warnings"] = []
+# countdown ticks without a feed check
+feed(at_home(base_inc, etr_mins=61)); plug._poll_all()
+print(" countdown at poll:", sm.states["restorationCountdown"], "|", sm.states["minutesToRestoration"], "min")
+plug.runtime[99]["countdown_etr"] -= timedelta(minutes=30); plug._tick_countdowns()
+print(" countdown after tick (30 min later):", sm.states["restorationCountdown"], "|", sm.states["minutesToRestoration"], "min")
+print(" gas monitor says:", gm.states.get("announcement"))

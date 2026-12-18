@@ -604,6 +604,16 @@
 				<TriggerLabel>Weather Warning Summary</TriggerLabel>
 				<ControlPageLabel>Weather Warning</ControlPageLabel>
 			</State>
+			<State id="announcement">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Spoken Summary</TriggerLabel>
+				<ControlPageLabel>Summary</ControlPageLabel>
+			</State>
+			<State id="restorationCountdown">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Time Until Estimated Restoration</TriggerLabel>
+				<ControlPageLabel>Back In</ControlPageLabel>
+			</State>
 			<State id="housePower">
 				<ValueType>String</ValueType>
 				<TriggerLabel>House Power (on/off)</TriggerLabel>
@@ -786,7 +796,12 @@
 				<TriggerLabel>Distance to Nearest Works</TriggerLabel>
 				<ControlPageLabel>Distance</ControlPageLabel>
 			</State>
-<State id="nearestSource">
+<State id="announcement">
+				<ValueType>String</ValueType>
+				<TriggerLabel>Spoken Summary</TriggerLabel>
+				<ControlPageLabel>Summary</ControlPageLabel>
+			</State>
+			<State id="nearestSource">
 				<ValueType>String</ValueType>
 				<TriggerLabel>Nearest Works Source</TriggerLabel>
 				<ControlPageLabel>Source</ControlPageLabel>

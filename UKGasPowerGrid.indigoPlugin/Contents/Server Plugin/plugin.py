@@ -49,13 +49,14 @@ AUTO = "auto"                   # provider chosen from the supply number
 
 # States that change on every poll; kept out of the SQL Logger history
 SQL_IGNORE = {
-    "powerCutMonitor": "lastUpdate,minutesToRestoration,minutesToRestoration.ui,lastPowerCutMinutes,lastPowerCutDuration",
+    "powerCutMonitor": "lastUpdate,minutesToRestoration,minutesToRestoration.ui,restorationCountdown,lastPowerCutMinutes,lastPowerCutDuration",
     "gridIntensity": "lastUpdate,forecastData,bestWindowStartsIn,bestWindowStartsIn.ui",
     "gasWorksMonitor": "lastUpdate",
 }
 GAS_POLL_MIN_DEFAULT = 30
 SW_REFRESH_SECS = 300
-WEATHER_SECS = 15 * 60          # Met Office warnings feed           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
+WEATHER_SECS = 15 * 60          # Met Office warnings feed
+TICK_SECS = 60                  # restoration countdown refresh           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -105,6 +106,7 @@ class Plugin(indigo.PluginBase):
         self.next_sw_refresh = 0
         self.weather = {"warnings": [], "ok": False, "next": 0, "fails": 0, "logged": False}
         self.districts = {}     # power monitor dev.id -> council area (postcodes.io admin_district)
+        self.next_tick = 0
         self.sw = StreetWorksStore(pluginPrefs.get("streetworksDb", SW_DEFAULT_PATH))
         try:
             geo_cache = json.loads(pluginPrefs.get("geoCache", "{}") or "{}")
@@ -182,6 +184,9 @@ class Plugin(indigo.PluginBase):
                 if time.time() >= self.next_poll:
                     self._poll_all()
                     self.next_poll = time.time() + self._poll_seconds()
+                if time.time() >= self.next_tick:
+                    self.next_tick = time.time() + TICK_SECS
+                    self._tick_countdowns()
                 if self.gas_rt and (time.time() >= self.next_gas_poll or time.time() >= self.next_sw_refresh):
                     fetch = time.time() >= self.next_gas_poll
                     try:
@@ -582,6 +587,11 @@ class Plugin(indigo.PluginBase):
         states += self._network_states(dev, rt)
         states += self._electric_works_states(dev, rt)
         states += self._weather_states(dev, rt)
+        if rt is not None:
+            rt["countdown_etr"] = (off + planned_off)[0].incident.etr if (off or planned_off) else None
+        states.append({"key": "restorationCountdown", "value": self._countdown(rt.get("countdown_etr") if rt else None)})
+        states.append({"key": "announcement",
+                       "value": self._announce(dev, house, off, planned_off, upcoming, nearby, provider, states)})
 
         self._handle_events(dev, rt, off + planned_off, upcoming, now)
         states += self._history_states(dev)
@@ -967,6 +977,18 @@ class Plugin(indigo.PluginBase):
             states += [{"key": "nearestDistance", "value": 0.0, "uiValue": ""},
                        {"key": "nearestSupplyOff", "value": False}]
         states.append({"key": "status", "value": status})
+        if supply:
+            say = "Gas supplies are reported interrupted near you."
+        elif emergency:
+            _, d = self._distance_for(dev, emergency[0][1])
+            say = f"There's emergency gas work {d.replace(' mi', ' miles').replace(' km', ' kilometres')} away."
+        elif planned_now:
+            say = f"Planned gas works are under way nearby, until {self._day(planned_now[0][0].end)}."
+        elif upcoming:
+            say = f"Planned gas works start nearby on {self._day(upcoming[0][0].start)}."
+        else:
+            say = "No gas works are reported near you."
+        states.append({"key": "announcement", "value": say})
         dev.updateStatesOnServer(states)
         self._set_on(dev, on, labels=("gas works", "clear"))
         self._gas_events(dev, rt, matches, supply, upcoming, today)
@@ -1021,6 +1043,99 @@ class Plugin(indigo.PluginBase):
                 _, d = self._distance_for(dev, km)
                 self.logger.info(f"   {w.kind:9} {state:8} {d:>8}  {self._day(w.start)} to {self._day(w.end)}  "
                                  f"{w.title}  [{precision}]  {w.link}")
+
+    # ------------------------------------------------------------------
+    # Spoken summary and restoration countdown
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _say_time(dt):
+        """'3:30 am', 'tomorrow at 9 am', 'on Monday at 9 am' (local time)."""
+        if not dt:
+            return ""
+        local = dt.astimezone()
+        hour = local.strftime("%I").lstrip("0") or "12"
+        clock = f"{hour}{':' + local.strftime('%M') if local.minute else ''} {local.strftime('%p').lower()}"
+        if local.hour == 12 and local.minute == 0:
+            clock = "midday"
+        elif local.hour == 0 and local.minute == 0:
+            clock = "midnight"
+        days = (local.date() - datetime.now().date()).days
+        if days == 0:
+            return clock
+        if days == 1:
+            return f"tomorrow at {clock}"
+        if 1 < days < 7:
+            return f"on {local.strftime('%A')} at {clock}"
+        return f"on {local.strftime('%A')} {local.day} {local.strftime('%B')} at {clock}"
+
+    @staticmethod
+    def _countdown(etr):
+        if not etr:
+            return ""
+        mins = int((etr - datetime.now(timezone.utc)).total_seconds() // 60)
+        if mins <= 0:
+            return "overdue"
+        h, m = divmod(mins, 60)
+        if h == 0:
+            return f"{m} minute{'s' if m != 1 else ''}"
+        return f"{h} hour{'s' if h != 1 else ''}" + (f" {m} minute{'s' if m != 1 else ''}" if m else "")
+
+    def _tick_countdowns(self):
+        for dev_id, rt in list(self.runtime.items()):
+            etr = rt.get("countdown_etr")
+            if not etr:
+                continue
+            try:
+                dev = indigo.devices[dev_id]
+            except KeyError:
+                continue
+            mins = max(0, int((etr - datetime.now(timezone.utc)).total_seconds() // 60))
+            dev.updateStatesOnServer([{"key": "minutesToRestoration", "value": mins},
+                                      {"key": "restorationCountdown", "value": self._countdown(etr)}])
+
+    def _announce(self, dev, house, off, planned_off, upcoming, nearby, provider, states):
+        """A sentence or two for HomePod / notification use."""
+        pname = provider.name if provider else "The network operator"
+        net = describe_network(dev.pluginProps.get("distributorId", ""))
+        who_to_call = dev.pluginProps.get("idnoContact", "").strip() or (
+            f"{net['name']} on {net['emergency']}" if net and net["independent"] else "105")
+        reported = off + planned_off
+        parts = []
+        if house:
+            if reported:
+                inc = reported[0].incident
+                kind = "planned work" if inc.planned else "a fault"
+                back = f" and expects power back by {self._say_time(inc.etr)}" if inc.etr else ""
+                parts.append(f"The power is off at home. {pname} reports {kind}{back}.")
+            else:
+                parts.append(f"The power is off at home, and {pname} hasn't reported a fault for your area yet. "
+                             f"Check your consumer unit, then call {who_to_call}.")
+        elif reported:
+            inc = reported[0].incident
+            what = "Planned power work" if inc.planned else "A power cut"
+            back = f", expected to be fixed by {self._say_time(inc.etr)}" if inc.etr else ""
+            if house is False:
+                parts.append(f"Your power is on, but {pname} lists {what.lower()} in your area{back}.")
+            else:
+                parts.append(f"{what} is affecting your area{back}.")
+        elif upcoming:
+            inc = upcoming[0].incident
+            parts.append(f"Planned power work is scheduled near you {self._say_time(inc.logged)}.")
+        elif nearby:
+            _, d = self._distance_for(dev, nearby[0].nearest_km)
+            parts.append(f"There's a power cut {d.replace(' mi', ' miles').replace(' km', ' kilometres')} away, "
+                         "but it shouldn't affect you.")
+        else:
+            parts.append("No power cuts are reported near you.")
+        sv = {s["key"]: s["value"] for s in states}
+        if sv.get("weatherWarning"):
+            level = sv.get("weatherWarningLevel", "").lower()
+            hazards = (sv.get("weatherWarningTypes") or "").replace(", ", " and ")
+            if sv.get("weatherWarningActive"):
+                parts.append(f"There's a Met Office {level} warning of {hazards} in force.")
+            else:
+                parts.append(f"The Met Office has issued a {level} warning of {hazards}.")
+        return " ".join(parts)
 
     # ------------------------------------------------------------------
     # Met Office weather warnings
