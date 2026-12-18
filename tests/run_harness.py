@@ -3,6 +3,7 @@ Offline harness: runs plugin.py against saved Northern Powergrid payloads
 using a minimal fake 'indigo' module. Usage: python3 tests/run_harness.py
 """
 import copy, json, os, sys, types
+import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SP = os.path.join(HERE, "..", "UKGasPowerGrid.indigoPlugin", "Contents", "Server Plugin")
 sys.path.insert(0, SP)
@@ -686,3 +687,41 @@ print(" countdown at poll:", sm.states["restorationCountdown"], "|", sm.states["
 plug.runtime[99]["countdown_etr"] -= timedelta(minutes=30); plug._tick_countdowns()
 print(" countdown after tick (30 min later):", sm.states["restorationCountdown"], "|", sm.states["minutesToRestoration"], "min")
 print(" gas monitor says:", gm.states.get("announcement"))
+
+
+# ======================================================================
+# UPS runtime vs restoration estimate
+# ======================================================================
+print("\n######## UPS RUNTIME")
+ups.states.update({"onBattery": False, "batteryCharge": 100, "batteryRuntime": 0})
+um = Dev(101, "UPS Monitor", {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "homeLat": str(HOME[0]), "homeLng": str(HOME[1]),
+         "homeDistrict": "Newcastle upon Tyne", "radius": "1", "units": "miles", "extraPostcodes": "", "includePlanned": False,
+         "houseDevice": "50", "houseState": "onBattery", "houseOffValue": "true", "houseMode": "equals", "houseOffTurnsOn": True,
+         "upsDevice": "50", "upsChargeState": "batteryCharge", "upsRuntimeState": "none", "upsMarginMinutes": "15", "upsLowMinutes": "20",
+         "streetWorksRadius": "0", "distributorId": "27", "weatherWarnings": False})
+indigo.devices[101] = um; plug.deviceStartComm(um)
+for i, t_ in enumerate(["upsWontLast", "upsRuntimeLow"], start=900):
+    plug.triggerStartProcessing(Trig(i, t_, {"deviceId": "101"}))
+feed(at_home(base_inc, etr_mins=120)); plug._poll_all()
+print(" on mains:", um.states["upsStatus"])
+ups_set(True); feed(at_home(base_inc, etr_mins=120)); fired.clear(); plug._poll_all()
+print(" just lost power:", um.states["upsStatus"], "| fired", [f for f in fired if f.startswith("ups")])
+rt = plug.runtime[101]
+rt["ups_samples"] = [(time.time() - 600, 100.0)]          # 10 minutes ago at 100%
+ups.states["batteryCharge"] = 90; fired.clear(); plug._tick_countdowns()
+print(" 10 min later, 90%:", um.states["upsStatus"], "| lasts", um.states["upsLastsUntilRestoration"],
+      "| shortfall", um.states["upsShortfallMinutes"], "| fired", [f for f in fired if f.startswith("ups")])
+fired.clear(); ups.states["batteryCharge"] = 89; plug._tick_countdowns()
+print(" a minute on (no repeat):", [f for f in fired if f.startswith("ups")])
+print(" summary:", (plug._poll_all(), um.states["announcement"])[1])
+rt["ups_samples"] = [(time.time() - 4800, 100.0)]          # 80 minutes in, 18% left
+ups.states["batteryCharge"] = 18; fired.clear(); plug._tick_countdowns()
+print(" 80 min in, 18%:", um.states["upsStatus"], "| fired", [f for f in fired if f.startswith("ups")])
+ups_set(False); plug._poll_all()
+print(" power back:", um.states["upsStatus"], "| samples reset:", plug.runtime[101]["ups_samples"] == [])
+# a UPS that reports its own runtime
+um.pluginProps.update({"upsRuntimeState": "batteryRuntime", "upsRuntimeUnits": "seconds"})
+ups.states.update({"batteryCharge": 95, "batteryRuntime": 9000})
+ups_set(True); fired.clear(); plug._poll_all()
+print(" reported runtime 150 min, ETR 120 min:", um.states["upsStatus"], "| lasts", um.states["upsLastsUntilRestoration"], "| fired", [f for f in fired if f.startswith("ups")])
+ups_set(False)

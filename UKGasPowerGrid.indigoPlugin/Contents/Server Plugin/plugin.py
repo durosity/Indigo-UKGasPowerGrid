@@ -56,7 +56,9 @@ SQL_IGNORE = {
 GAS_POLL_MIN_DEFAULT = 30
 SW_REFRESH_SECS = 300
 WEATHER_SECS = 15 * 60          # Met Office warnings feed
-TICK_SECS = 60                  # restoration countdown refresh           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
+TICK_SECS = 60                  # restoration countdown refresh
+UPS_MIN_SAMPLE_SECS = 5 * 60    # watch the charge this long before estimating runtime
+UPS_MIN_DROP = 1.0              # ...and for at least this many % of drop           # re-read the local Street Manager store this often       # NGN posts a few times a month; no need to check often
 GEO_CACHE_MAX = 600
 AREA_LOOKUP_KM = 25            # look up substation areas for incidents this close
 AREA_LOOKUPS_PER_POLL = 30
@@ -304,6 +306,17 @@ class Plugin(indigo.PluginBase):
         except (KeyError, TypeError, ValueError):
             return [("", "Choose a device first")]
         return [(k, f"{k}  (now: {v})") for k, v in sorted(states.items()) if not k.endswith(".ui")]
+
+    def upsStateList(self, filter="", valuesDict=None, typeId="", targetId=0):
+        hid = (valuesDict or {}).get("upsDevice", "none")
+        try:
+            states = indigo.devices[int(hid)].states
+        except (KeyError, TypeError, ValueError):
+            return [("batteryCharge", "Choose a UPS device first")]
+        items = [(k, f"{k}  (now: {v})") for k, v in sorted(states.items()) if not k.endswith(".ui")]
+        if filter == "runtime":
+            items = [("none", "None - estimate from the charge")] + items
+        return items
 
     def houseDeviceChanged(self, valuesDict, typeId="", devId=0):
         valuesDict["houseState"] = ""
@@ -590,6 +603,7 @@ class Plugin(indigo.PluginBase):
         if rt is not None:
             rt["countdown_etr"] = (off + planned_off)[0].incident.etr if (off or planned_off) else None
         states.append({"key": "restorationCountdown", "value": self._countdown(rt.get("countdown_etr") if rt else None)})
+        states += self._ups_states(dev, rt)
         states.append({"key": "announcement",
                        "value": self._announce(dev, house, off, planned_off, upcoming, nearby, provider, states)})
 
@@ -1045,6 +1059,114 @@ class Plugin(indigo.PluginBase):
                                  f"{w.title}  [{precision}]  {w.link}")
 
     # ------------------------------------------------------------------
+    # UPS runtime against the restoration estimate
+    # ------------------------------------------------------------------
+    def _ups_config(self, dev_or_id):
+        try:
+            dev = indigo.devices[dev_or_id] if isinstance(dev_or_id, int) else dev_or_id
+        except KeyError:
+            return None
+        p = dev.pluginProps
+        if p.get("upsDevice", "none") in ("", "none", None):
+            return None
+        try:
+            uid = int(p.get("upsDevice"))
+        except (TypeError, ValueError):
+            return None
+        return {"id": uid, "charge": p.get("upsChargeState", "batteryCharge") or "batteryCharge",
+                "runtime": p.get("upsRuntimeState", "none") or "none",
+                "runtime_units": p.get("upsRuntimeUnits", "seconds"),
+                "margin": float(p.get("upsMarginMinutes", 15) or 0),
+                "low": float(p.get("upsLowMinutes", 20) or 0)}
+
+    def _ups_read(self, cfg):
+        try:
+            states = indigo.devices[cfg["id"]].states
+        except KeyError:
+            return None, None
+        def num(key):
+            try:
+                return float(states.get(key))
+            except (TypeError, ValueError):
+                return None
+        charge = num(cfg["charge"])
+        runtime = num(cfg["runtime"]) if cfg["runtime"] != "none" else None
+        if runtime is not None and cfg["runtime_units"] == "seconds":
+            runtime /= 60.0
+        return charge, runtime
+
+    @staticmethod
+    def _estimate_runtime(samples):
+        """Minutes left from the charge's rate of fall, or None until there's enough to go on."""
+        if len(samples) < 2:
+            return None
+        (t0, c0), (t1, c1) = samples[0], samples[-1]
+        secs, drop = t1 - t0, c0 - c1
+        if secs < UPS_MIN_SAMPLE_SECS or drop < UPS_MIN_DROP:
+            return None
+        return c1 / (drop / (secs / 60.0))
+
+    def _ups_states(self, dev, rt):
+        cfg = self._ups_config(dev)
+        blank = [{"key": "upsCharge", "value": 0}, {"key": "upsRuntimeMinutes", "value": 0},
+                 {"key": "upsLastsUntilRestoration", "value": True}, {"key": "upsShortfallMinutes", "value": 0},
+                 {"key": "upsStatus", "value": ""}]
+        if not cfg or rt is None:
+            return blank
+        charge, runtime = self._ups_read(cfg)
+        on_battery = bool(rt.get("house"))
+        if not on_battery:
+            return [{"key": "upsCharge", "value": round(charge or 0)}, {"key": "upsRuntimeMinutes", "value": 0},
+                    {"key": "upsLastsUntilRestoration", "value": True}, {"key": "upsShortfallMinutes", "value": 0},
+                    {"key": "upsStatus", "value": f"On mains, {charge:.0f}% charged" if charge is not None else "On mains"}]
+        samples = rt.setdefault("ups_samples", [])
+        if charge is not None and (not samples or samples[-1][1] != charge or time.time() - samples[-1][0] > 60):
+            samples.append((time.time(), charge))
+        estimated = runtime is None
+        if estimated:
+            runtime = self._estimate_runtime(samples)
+        etr = rt.get("countdown_etr")
+        to_etr = (etr - datetime.now(timezone.utc)).total_seconds() / 60 if etr else None
+        lasts, shortfall = True, 0
+        if runtime is not None and to_etr is not None:
+            shortfall = max(0, int(to_etr + cfg["margin"] - runtime))
+            lasts = shortfall == 0
+        if runtime is None:
+            status = f"On battery, {charge:.0f}% (working out runtime)" if charge is not None else "On battery"
+        else:
+            status = f"On battery, {charge:.0f}%, about {self._countdown_mins(runtime)} left" + (" (estimated)" if estimated else "")
+            if to_etr is not None:
+                status += (f"; power due back in {self._countdown_mins(to_etr)}" +
+                           ("" if lasts else f", about {self._countdown_mins(shortfall)} short"))
+        self._ups_events(dev, rt, cfg, runtime, lasts, to_etr)
+        return [{"key": "upsCharge", "value": round(charge or 0)},
+                {"key": "upsRuntimeMinutes", "value": int(runtime) if runtime is not None else 0},
+                {"key": "upsLastsUntilRestoration", "value": lasts},
+                {"key": "upsShortfallMinutes", "value": shortfall},
+                {"key": "upsStatus", "value": status}]
+
+    @staticmethod
+    def _countdown_mins(mins):
+        mins = max(0, int(mins))
+        h, m = divmod(mins, 60)
+        return f"{h}h {m:02d}m" if h else f"{m} min"
+
+    def _ups_events(self, dev, rt, cfg, runtime, lasts, to_etr):
+        fired = rt.setdefault("ups_fired", set())
+        checks = []
+        if runtime is not None and to_etr is not None and not lasts:
+            checks.append(("upsWontLast", f"UPS won't last until power is due back "
+                                          f"(about {self._countdown_mins(runtime)} left, power due in {self._countdown_mins(to_etr)})"))
+        if runtime is not None and cfg["low"] and runtime <= cfg["low"]:
+            checks.append(("upsRuntimeLow", f"UPS runtime low (about {self._countdown_mins(runtime)} left)"))
+        for kind, msg in checks:
+            if kind in fired:
+                continue
+            fired.add(kind)
+            self.logger.warning(f"{dev.name}: {msg}")
+            self._fire_simple(kind, dev)
+
+    # ------------------------------------------------------------------
     # Spoken summary and restoration countdown
     # ------------------------------------------------------------------
     @staticmethod
@@ -1081,6 +1203,13 @@ class Plugin(indigo.PluginBase):
         return f"{h} hour{'s' if h != 1 else ''}" + (f" {m} minute{'s' if m != 1 else ''}" if m else "")
 
     def _tick_countdowns(self):
+        for dev_id, rt in list(self.runtime.items()):
+            if rt.get("house") and self._ups_config(dev_id):
+                try:
+                    dev = indigo.devices[dev_id]
+                    dev.updateStatesOnServer(self._ups_states(dev, rt))
+                except KeyError:
+                    pass
         for dev_id, rt in list(self.runtime.items()):
             etr = rt.get("countdown_etr")
             if not etr:
@@ -1128,6 +1257,9 @@ class Plugin(indigo.PluginBase):
         else:
             parts.append("No power cuts are reported near you.")
         sv = {s["key"]: s["value"] for s in states}
+        if house and sv.get("upsRuntimeMinutes") and not sv.get("upsLastsUntilRestoration", True):
+            parts.append(f"The UPS has about {self._countdown_mins(sv['upsRuntimeMinutes'])} left, "
+                         "which won't last until the power is due back.")
         if sv.get("weatherWarning"):
             level = sv.get("weatherWarningLevel", "").lower()
             hazards = (sv.get("weatherWarningTypes") or "").replace(", ", " and ")
@@ -1437,6 +1569,7 @@ class Plugin(indigo.PluginBase):
             return
         now = datetime.now(timezone.utc)
         if was is not None and off is not None:      # a real transition, not start-up
+            rt["ups_samples"], rt["ups_fired"] = [], set()
             if off:
                 self.logger.warning(f"{dev.name}: house power lost")
                 self._fire_simple("housePowerLost", dev)

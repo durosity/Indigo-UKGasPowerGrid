@@ -411,6 +411,35 @@
 			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
 				<Label>House power off turns device on:</Label>
 			</Field>
+			<Field id="sepUps" type="separator"/>
+			<Field id="upsDevice" type="menu" defaultValue="none">
+				<Label>UPS:</Label>
+				<List class="self" method="houseDeviceList" dynamicReload="true"/>
+			</Field>
+			<Field id="upsChargeState" type="menu" defaultValue="batteryCharge">
+				<Label>Charge state (%):</Label>
+				<List class="self" method="upsStateList" dynamicReload="true"/>
+			</Field>
+			<Field id="upsRuntimeState" type="menu" defaultValue="none">
+				<Label>Runtime state:</Label>
+				<List class="self" filter="runtime" method="upsStateList" dynamicReload="true"/>
+			</Field>
+			<Field id="upsRuntimeUnits" type="menu" defaultValue="seconds">
+				<Label>Runtime is in:</Label>
+				<List>
+					<Option value="seconds">Seconds</Option>
+					<Option value="minutes">Minutes</Option>
+				</List>
+			</Field>
+			<Field id="upsMarginMinutes" type="textfield" defaultValue="15">
+				<Label>Safety margin (minutes):</Label>
+			</Field>
+			<Field id="upsLowMinutes" type="textfield" defaultValue="20">
+				<Label>"Runtime low" at (minutes):</Label>
+			</Field>
+			<Field id="upsNote" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Optional, needs house power detection. During a power cut the plugin compares the UPS's runtime (reported, or estimated from how fast the charge falls) with the operator's restoration estimate, and fires "UPS won't last" in time to shut things down cleanly.</Label>
+			</Field>
 			<Field id="idnoContact" type="textfield" defaultValue="">
 				<Label>Who to call if not reported:</Label>
 			</Field>
@@ -613,6 +642,31 @@
 				<ValueType>String</ValueType>
 				<TriggerLabel>Time Until Estimated Restoration</TriggerLabel>
 				<ControlPageLabel>Back In</ControlPageLabel>
+			</State>
+			<State id="upsCharge">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>UPS Charge (%)</TriggerLabel>
+				<ControlPageLabel>UPS Charge</ControlPageLabel>
+			</State>
+			<State id="upsRuntimeMinutes">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>UPS Runtime Left (minutes)</TriggerLabel>
+				<ControlPageLabel>UPS Runtime</ControlPageLabel>
+			</State>
+			<State id="upsLastsUntilRestoration">
+				<ValueType>Boolean</ValueType>
+				<TriggerLabel>UPS Lasts Until Power Is Due Back</TriggerLabel>
+				<ControlPageLabel>UPS Lasts</ControlPageLabel>
+			</State>
+			<State id="upsShortfallMinutes">
+				<ValueType>Integer</ValueType>
+				<TriggerLabel>UPS Shortfall (minutes)</TriggerLabel>
+				<ControlPageLabel>UPS Shortfall</ControlPageLabel>
+			</State>
+			<State id="upsStatus">
+				<ValueType>String</ValueType>
+				<TriggerLabel>UPS Status</TriggerLabel>
+				<ControlPageLabel>UPS</ControlPageLabel>
 			</State>
 			<State id="housePower">
 				<ValueType>String</ValueType>

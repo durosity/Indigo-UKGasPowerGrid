@@ -315,4 +315,28 @@
 			</Field>
 		</ConfigUI>
 	</Event>
+	<Event id="upsWontLast">
+		<Name>UPS Won't Last Until Power Returns</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once per power cut when the UPS's runtime plus the safety margin is less than the time until the operator's estimated restoration.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
+	<Event id="upsRuntimeLow">
+		<Name>UPS Runtime Low</Name>
+		<ConfigUI>
+			<Field id="deviceId" type="menu" defaultValue="any">
+				<Label>Monitor:</Label>
+				<List class="self" method="monitorListWithAny" dynamicReload="true"/>
+			</Field>
+			<Field id="note" type="label" fontSize="small" fontColor="darkgray">
+				<Label>Fires once per power cut when runtime falls to the level set in the monitor, whether or not the cut has been reported.</Label>
+			</Field>
+		</ConfigUI>
+	</Event>
 </Events>
