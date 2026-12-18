@@ -317,7 +317,8 @@
 			<Field id="SupportsStatusRequest" type="checkbox" defaultValue="true" hidden="true"/>
 			<Field id="homeLat" type="textfield" defaultValue="" hidden="true"/>
 			<Field id="homeLng" type="textfield" defaultValue="" hidden="true"/>
-
+			<Field id="homeDistrict" type="textfield" defaultValue="" hidden="true"/>
+			<Field id="houseModeView" type="textfield" defaultValue="off" hidden="true"/>
 			<Field id="provider" type="menu" defaultValue="auto">
 				<Label>Network operator:</Label>
 				<List class="self" method="providerList"/>
@@ -333,7 +334,6 @@
 				<Label>Optional but recommended. The first two digits of the long number on your electricity bill (the 13-digit "supply number" or MPAN). It tells the plugin exactly which network your home is on, e.g. 15 for Northern Powergrid or 27 for GTC, and who to call. Only these two digits are stored.</Label>
 			</Field>
 			<Field id="sep1" type="separator"/>
-
 			<Field id="homePostcode" type="textfield" defaultValue="">
 				<Label>Your postcode:</Label>
 			</Field>
@@ -362,19 +362,6 @@
 			<Field id="substationNote" type="label" fontSize="small" fontColor="darkgray">
 				<Label>Uses Northern Powergrid's network map to find the substation serving your home. Any fault in that substation's area counts, as does a high-voltage fault fed from the same upstream site. Needs a free Northern Powergrid API key in the plugin settings; without one, postcode and radius matching are used.</Label>
 			</Field>
-			<Field id="homeDistrict" type="textfield" defaultValue="" hidden="true"/>
-			<Field id="weatherWarnings" type="checkbox" defaultValue="true">
-				<Label>Met Office weather warnings:</Label>
-			</Field>
-			<Field id="weatherNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Warnings that name your council area (from your postcode). Storms are when most power cuts happen, so a warning is a good cue to charge devices and check the UPS.</Label>
-			</Field>
-			<Field id="streetWorksRadius" type="textfield" defaultValue="0.5">
-				<Label>Electricity street works within:</Label>
-			</Field>
-			<Field id="streetWorksNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Only if you run the Street Works receiver (see the README). Shows electricity network works near you from DfT Street Manager (England), including emergency digs and supply disconnection jobs. Doesn't turn the device on. 0 turns it off.</Label>
-			</Field>
 			<Field id="sep2" type="separator"/>
 			<Field id="includePlanned" type="checkbox" defaultValue="false">
 				<Label>Planned work turns device on:</Label>
@@ -383,96 +370,122 @@
 				<Label>When off, the device only turns on for unplanned power cuts. Planned work is still shown in the states.</Label>
 			</Field>
 			<Field id="sep3" type="separator"/>
-			<Field id="houseDevice" type="menu" defaultValue="none">
+			<Field id="sectionHouse" type="checkbox" defaultValue="false">
+				<Label>House power detection:</Label>
+				<CallbackMethod>sectionChanged</CallbackMethod>
+			</Field>
+			<Field id="houseDevice" type="menu" defaultValue="none" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>House power from device:</Label>
 				<List class="self" method="houseDeviceList" dynamicReload="true"/>
 				<CallbackMethod>houseDeviceChanged</CallbackMethod>
 			</Field>
-			<Field id="houseState" type="menu" defaultValue="">
+			<Field id="houseState" type="menu" defaultValue="" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>State:</Label>
 				<List class="self" method="houseStateList" dynamicReload="true"/>
 			</Field>
-			<Field id="houseMode" type="menu" defaultValue="equals">
+			<Field id="houseMode" type="menu" defaultValue="equals" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Mains is off when state:</Label>
 				<List>
 					<Option value="equals">Equals a value</Option>
 					<Option value="below">Is below a number</Option>
 				</List>
 			</Field>
-			<Field id="houseOffValue" type="textfield" defaultValue="true" visibleBindingId="houseMode" visibleBindingValue="equals">
+			<Field id="houseOffValue" type="textfield" defaultValue="true" visibleBindingId="houseModeView" visibleBindingValue="equals">
 				<Label>Value:</Label>
 			</Field>
-			<Field id="houseThreshold" type="textfield" defaultValue="200" visibleBindingId="houseMode" visibleBindingValue="below">
+			<Field id="houseThreshold" type="textfield" defaultValue="200" visibleBindingId="houseModeView" visibleBindingValue="below">
 				<Label>Below:</Label>
 			</Field>
-			<Field id="houseNote" type="label" fontSize="small" fontColor="darkgray">
+			<Field id="houseNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Optional. Pick something that knows when your mains supply drops: a UPS "on battery" state equal to true, or its input voltage below a number such as 200 (not its output voltage, which the UPS keeps up). Numeric readings must rise 5 above the threshold to count as back on. The plugin reacts immediately, checks the operator feed straight away, and tells you whether the cut has been reported.</Label>
 			</Field>
-			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true">
+			<Field id="houseOffTurnsOn" type="checkbox" defaultValue="true" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>House power off turns device on:</Label>
 			</Field>
-			<Field id="sepCal" type="separator"/>
-			<Field id="calendarName" type="textfield" defaultValue="">
-				<Label>Add planned works to calendar:</Label>
+			<Field id="idnoContact" type="textfield" defaultValue="" visibleBindingId="sectionHouse" visibleBindingValue="true">
+				<Label>Who to call if not reported:</Label>
 			</Field>
-			<Field id="reminderList" type="textfield" defaultValue="">
-				<Label>Reminder list:</Label>
+			<Field id="idnoNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionHouse" visibleBindingValue="true">
+				<Label>Optional, e.g. "GTC on 0800 032 6990" if your estate is on an independent network. Shown in the diagnosis when your power is off but the operator hasn't reported anything. Leave blank to suggest 105.</Label>
 			</Field>
-			<Field id="reminderHoursBefore" type="textfield" defaultValue="12">
-				<Label>Remind me (hours before):</Label>
-			</Field>
-			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Optional. Needs the Calendars &amp; Reminders plugin. Enter a calendar and/or reminder list name exactly as it appears in Calendar or Reminders; each planned job is added once. Leave blank to skip.</Label>
-			</Field>
-			<Field id="deviceCheck" type="checkbox" defaultValue="true">
+			<Field id="deviceCheck" type="checkbox" defaultValue="true" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Check devices after power returns:</Label>
 			</Field>
-			<Field id="deviceCheckMinutes" type="textfield" defaultValue="10">
+			<Field id="deviceCheckMinutes" type="textfield" defaultValue="10" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Check after (minutes):</Label>
 			</Field>
-			<Field id="deviceCheckRetry" type="checkbox" defaultValue="true">
+			<Field id="deviceCheckRetry" type="checkbox" defaultValue="true" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Nudge stragglers (status request):</Label>
 			</Field>
-			<Field id="deviceCheckIgnore" type="textfield" defaultValue="">
+			<Field id="deviceCheckIgnore" type="textfield" defaultValue="" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Ignore devices named:</Label>
 			</Field>
-			<Field id="deviceCheckNote" type="label" fontSize="small" fontColor="darkgray">
+			<Field id="deviceCheckNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionHouse" visibleBindingValue="true">
 				<Label>Needs house power detection. When the power goes, the plugin notes which devices were healthy and talking regularly; after it returns it lists any that have an error or haven't been heard from since. Comma-separated words in "Ignore" skip devices whose names contain them.</Label>
 			</Field>
 			<Field id="sepUps" type="separator"/>
-			<Field id="upsDevice" type="menu" defaultValue="none">
+			<Field id="sectionUps" type="checkbox" defaultValue="false">
+				<Label>UPS runtime:</Label>
+			</Field>
+			<Field id="upsDevice" type="menu" defaultValue="none" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>UPS:</Label>
 				<List class="self" method="houseDeviceList" dynamicReload="true"/>
 			</Field>
-			<Field id="upsChargeState" type="menu" defaultValue="batteryCharge">
+			<Field id="upsChargeState" type="menu" defaultValue="batteryCharge" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Charge state (%):</Label>
 				<List class="self" method="upsStateList" dynamicReload="true"/>
 			</Field>
-			<Field id="upsRuntimeState" type="menu" defaultValue="none">
+			<Field id="upsRuntimeState" type="menu" defaultValue="none" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Runtime state:</Label>
 				<List class="self" filter="runtime" method="upsStateList" dynamicReload="true"/>
 			</Field>
-			<Field id="upsRuntimeUnits" type="menu" defaultValue="seconds">
+			<Field id="upsRuntimeUnits" type="menu" defaultValue="seconds" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Runtime is in:</Label>
 				<List>
 					<Option value="seconds">Seconds</Option>
 					<Option value="minutes">Minutes</Option>
 				</List>
 			</Field>
-			<Field id="upsMarginMinutes" type="textfield" defaultValue="15">
+			<Field id="upsMarginMinutes" type="textfield" defaultValue="15" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Safety margin (minutes):</Label>
 			</Field>
-			<Field id="upsLowMinutes" type="textfield" defaultValue="20">
+			<Field id="upsLowMinutes" type="textfield" defaultValue="20" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>"Runtime low" at (minutes):</Label>
 			</Field>
-			<Field id="upsNote" type="label" fontSize="small" fontColor="darkgray">
+			<Field id="upsNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionUps" visibleBindingValue="true">
 				<Label>Optional, needs house power detection. During a power cut the plugin compares the UPS's runtime (reported, or estimated from how fast the charge falls) with the operator's restoration estimate, and fires "UPS won't last" in time to shut things down cleanly.</Label>
 			</Field>
-			<Field id="idnoContact" type="textfield" defaultValue="">
-				<Label>Who to call if not reported:</Label>
+			<Field id="sepCal" type="separator"/>
+			<Field id="sectionCalendar" type="checkbox" defaultValue="false">
+				<Label>Calendar &amp; reminders:</Label>
 			</Field>
-			<Field id="idnoNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Optional, e.g. "GTC on 0800 032 6990" if your estate is on an independent network. Shown in the diagnosis when your power is off but the operator hasn't reported anything. Leave blank to suggest 105.</Label>
+			<Field id="calendarName" type="textfield" defaultValue="" visibleBindingId="sectionCalendar" visibleBindingValue="true">
+				<Label>Add planned works to calendar:</Label>
+			</Field>
+			<Field id="reminderList" type="textfield" defaultValue="" visibleBindingId="sectionCalendar" visibleBindingValue="true">
+				<Label>Reminder list:</Label>
+			</Field>
+			<Field id="reminderHoursBefore" type="textfield" defaultValue="12" visibleBindingId="sectionCalendar" visibleBindingValue="true">
+				<Label>Remind me (hours before):</Label>
+			</Field>
+			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionCalendar" visibleBindingValue="true">
+				<Label>Optional. Needs the Calendars &amp; Reminders plugin. Enter a calendar and/or reminder list name exactly as it appears in Calendar or Reminders; each planned job is added once. Leave blank to skip.</Label>
+			</Field>
+			<Field id="sepExtras" type="separator"/>
+			<Field id="sectionExtras" type="checkbox" defaultValue="false">
+				<Label>Weather warnings &amp; street works:</Label>
+			</Field>
+			<Field id="weatherWarnings" type="checkbox" defaultValue="true" visibleBindingId="sectionExtras" visibleBindingValue="true">
+				<Label>Met Office weather warnings:</Label>
+			</Field>
+			<Field id="weatherNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionExtras" visibleBindingValue="true">
+				<Label>Warnings that name your council area (from your postcode). Storms are when most power cuts happen, so a warning is a good cue to charge devices and check the UPS.</Label>
+			</Field>
+			<Field id="streetWorksRadius" type="textfield" defaultValue="0.5" visibleBindingId="sectionExtras" visibleBindingValue="true">
+				<Label>Electricity street works within:</Label>
+			</Field>
+			<Field id="streetWorksNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionExtras" visibleBindingValue="true">
+				<Label>Only if you run the Street Works receiver (see the README). Shows electricity network works near you from DfT Street Manager (England), including emergency digs and supply disconnection jobs. Doesn't turn the device on. 0 turns it off.</Label>
 			</Field>
 		</ConfigUI>
 		<States>
@@ -867,16 +880,19 @@
 				<Label>"Starting soon" notice (days):</Label>
 			</Field>
 			<Field id="sepCal" type="separator"/>
-			<Field id="calendarName" type="textfield" defaultValue="">
+			<Field id="sectionCalendar" type="checkbox" defaultValue="false">
+				<Label>Calendar &amp; reminders:</Label>
+			</Field>
+			<Field id="calendarName" type="textfield" defaultValue="" visibleBindingId="sectionCalendar" visibleBindingValue="true">
 				<Label>Add planned works to calendar:</Label>
 			</Field>
-			<Field id="reminderList" type="textfield" defaultValue="">
+			<Field id="reminderList" type="textfield" defaultValue="" visibleBindingId="sectionCalendar" visibleBindingValue="true">
 				<Label>Reminder list:</Label>
 			</Field>
-			<Field id="reminderHoursBefore" type="textfield" defaultValue="12">
+			<Field id="reminderHoursBefore" type="textfield" defaultValue="12" visibleBindingId="sectionCalendar" visibleBindingValue="true">
 				<Label>Remind me (hours before):</Label>
 			</Field>
-			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray">
+			<Field id="calendarNote" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="sectionCalendar" visibleBindingValue="true">
 				<Label>Optional. Needs the Calendars &amp; Reminders plugin. Enter a calendar and/or reminder list name exactly as it appears in Calendar or Reminders; each planned job is added once. Leave blank to skip.</Label>
 			</Field>
 		</ConfigUI>

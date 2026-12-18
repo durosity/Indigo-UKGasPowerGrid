@@ -48,7 +48,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.02.0", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.02.1", {"pollMinutes": 5})
 from streetworks import StreetWorksStore as _SWS
 plug.sw = _SWS("/nonexistent/streetworks.db")   # never the real store in tests
 plug.weather.update(ok=True, warnings=[], next=float("inf"))   # no live Met Office calls in tests
@@ -833,3 +833,22 @@ print(" ", {k: sv[k] for k in ("lastPowerCut", "lastPowerCutDuration", "powerCut
                                "minutesOffThisYear", "minutesOffLast12Months", "longestPowerCutMinutes", "averagePowerCutMinutes", "supplyAvailability")})
 log.clear(); plug.menuReliabilityReport()
 print("\n".join("  " + m for l, m in log if l == "info" and ("UPS Monitor" in m or m.startswith("   ") or m.startswith("     ")))[:1400])
+
+# ======================================================================
+# Settings sections
+# ======================================================================
+print("\n######## SETTINGS SECTIONS")
+existing = {"provider": "northernPowergrid", "homePostcode": "NE1 8QH", "houseDevice": "50", "houseMode": "below",
+            "upsDevice": "none", "calendarName": "Home", "weatherWarnings": True, "streetWorksRadius": "0.5"}
+vals, _ = plug.getDeviceConfigUiValues(existing, "powerCutMonitor", 1)
+print(" existing setup opens:", {k: vals[k] for k in ("sectionHouse", "sectionUps", "sectionCalendar", "sectionExtras", "houseModeView")})
+fresh, _ = plug.getDeviceConfigUiValues({}, "powerCutMonitor", 0)
+print(" new device opens:", {k: fresh[k] for k in ("sectionHouse", "sectionUps", "sectionCalendar", "sectionExtras", "houseModeView")})
+print(" tick house section:", plug.sectionChanged({"sectionHouse": True, "houseMode": "equals"})["houseModeView"],
+      "| untick:", plug.sectionChanged({"sectionHouse": False, "houseMode": "equals"})["houseModeView"])
+off = plug._apply_sections(dict(existing, sectionHouse=False, sectionUps=False, sectionCalendar=False), "powerCutMonitor")
+print(" sections switched off clear:", {k: off[k] for k in ("houseDevice", "upsDevice", "calendarName", "reminderList")})
+kept = plug._apply_sections(dict(existing, sectionHouse=True, sectionUps=False, sectionCalendar=True), "powerCutMonitor")
+print(" sections left on keep:", {k: kept[k] for k in ("houseDevice", "calendarName")})
+g, _ = plug.getDeviceConfigUiValues({"reminderList": "Household"}, "gasWorksMonitor", 2)
+print(" gas monitor with a reminder list opens calendar section:", g["sectionCalendar"])

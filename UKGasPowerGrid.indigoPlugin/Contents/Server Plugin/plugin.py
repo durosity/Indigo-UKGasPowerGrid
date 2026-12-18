@@ -301,6 +301,38 @@ class Plugin(indigo.PluginBase):
     def gasMonitorListWithAny(self, filter="", valuesDict=None, typeId="", targetId=0):
         return [("any", "Any gas monitor")] + [(str(d.id), d.name) for d in indigo.devices.iter("self.gasWorksMonitor")]
 
+    def getDeviceConfigUiValues(self, pluginProps, typeId, devId):
+        """Open the settings sections that are already in use, so nothing configured is hidden."""
+        values = indigo.Dict(pluginProps)
+        errors = indigo.Dict()
+        used = lambda k: values.get(k, "none") not in ("", "none", None)
+        if typeId == "powerCutMonitor":
+            values["sectionHouse"] = bool(values.get("sectionHouse")) or used("houseDevice")
+            values["sectionUps"] = bool(values.get("sectionUps")) or used("upsDevice")
+            values["sectionExtras"] = bool(values.get("sectionExtras")) or (
+                values.get("weatherWarnings") is False or str(values.get("streetWorksRadius", "0.5")) not in ("0.5", ""))
+        if typeId in ("powerCutMonitor", "gasWorksMonitor"):
+            values["sectionCalendar"] = bool(values.get("sectionCalendar")) or bool(
+                str(values.get("calendarName", "")).strip() or str(values.get("reminderList", "")).strip())
+        values["houseModeView"] = values.get("houseMode", "equals") if values.get("sectionHouse") else "off"
+        return values, errors
+
+    def sectionChanged(self, valuesDict, typeId="", devId=0):
+        valuesDict["houseModeView"] = valuesDict.get("houseMode", "equals") if valuesDict.get("sectionHouse") else "off"
+        return valuesDict
+
+    def _apply_sections(self, valuesDict, typeId):
+        """A section that's switched off switches its feature off."""
+        if typeId == "powerCutMonitor":
+            if not valuesDict.get("sectionHouse"):
+                valuesDict["houseDevice"] = "none"
+            if not valuesDict.get("sectionUps"):
+                valuesDict["upsDevice"] = "none"
+        if typeId in ("powerCutMonitor", "gasWorksMonitor") and not valuesDict.get("sectionCalendar"):
+            valuesDict["calendarName"] = ""
+            valuesDict["reminderList"] = ""
+        return valuesDict
+
     def houseDeviceList(self, filter="", valuesDict=None, typeId="", targetId=0):
         items = [(d.name, str(d.id)) for d in indigo.devices.iter()
                  if d.pluginId != self.pluginId and d.id != targetId]
@@ -330,6 +362,7 @@ class Plugin(indigo.PluginBase):
         return valuesDict
 
     def validateDeviceConfigUi(self, valuesDict, typeId, devId):
+        valuesDict = self._apply_sections(valuesDict, typeId)
         if typeId == "gridIntensity":
             return self._validate_grid(valuesDict)
         if typeId == "gasWorksMonitor":

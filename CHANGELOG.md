@@ -2,6 +2,11 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.02.1 (2026-12-18)
+
+- **Tidier settings.** The Power Cut Monitor's optional features are now in sections that open with a tick: *House power detection* (including the device check), *UPS runtime*, *Calendar & reminders*, and *Weather warnings & street works*. A new monitor shows 8 settings instead of 34. Sections already in use open automatically, and switching a section off switches that feature off. The Gas Works Monitor's calendar settings work the same way.
+- The settings now run top to bottom: location and network, planned work, house power, UPS, calendar, then weather and street works.
+
 ## 1.02.0 (2026-12-18)
 
 **Power Cut Monitor**
