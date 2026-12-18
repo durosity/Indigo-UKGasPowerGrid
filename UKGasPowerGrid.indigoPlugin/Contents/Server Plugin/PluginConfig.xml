@@ -4,13 +4,25 @@
 		<Label>Check for power cuts every (minutes):</Label>
 	</Field>
 	<Field id="pollNote" type="label" fontSize="small" fontColor="darkgray">
-		<Label>2 to 60. Northern Powergrid refreshes its feed about every 5 minutes. All Power Cut Monitors share one download per check. Grid Intensity Monitors have their own update frequency in each device's settings.</Label>
+		<Label>2 to 60. Operators refresh their feeds every few minutes. All Power Cut Monitors share one download per check. Grid Intensity Monitors have their own update frequency in each device's settings.</Label>
 	</Field>
 	<Field id="npgApiKey" type="textfield" defaultValue="" secure="true">
 		<Label>Northern Powergrid API key:</Label>
 	</Field>
 	<Field id="npgKeyNote" type="label" fontSize="small" fontColor="darkgray">
 		<Label>Optional. Enables substation-area matching on Power Cut Monitors. Get one free: sign in at northernpowergrid.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key ("Browse all datasets" is enough).</Label>
+	</Field>
+	<Field id="enwlApiKey" type="textfield" defaultValue="" secure="true">
+		<Label>Electricity North West API key:</Label>
+	</Field>
+	<Field id="enwlKeyNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>Needed for power cuts in Greater Manchester, Lancashire and Cumbria. Free: sign up at electricitynorthwest.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key.</Label>
+	</Field>
+	<Field id="spenApiKey" type="textfield" defaultValue="" secure="true">
+		<Label>SP Energy Networks API key:</Label>
+	</Field>
+	<Field id="spenKeyNote" type="label" fontSize="small" fontColor="darkgray">
+		<Label>Needed for power cuts in Merseyside, Cheshire, North Wales and central and southern Scotland. Free: sign up at spenergynetworks.opendatasoft.com, then Account, Portal Settings, API keys, Generate a new API key.</Label>
 	</Field>
 	<Field id="gasPollMinutes" type="textfield" defaultValue="30">
 		<Label>Check for gas works every (minutes):</Label>

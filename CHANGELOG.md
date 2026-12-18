@@ -2,6 +2,17 @@
 
 Versions follow the Indigo Plugin Store format (max 8 characters), e.g. `1.00.0`.
 
+## 1.00.9 (2026-12-18)
+
+**Power Cut Monitor: all of Great Britain**
+- New operators, each checked against its live feed:
+  - **UK Power Networks** (London, East, South East): open data, no key. Voltage comes from its National Energy Outage dataset.
+  - **National Grid** (Midlands, South Wales, South West): open data, no key.
+  - **SSEN** (North of Scotland, Southern England): the feed behind SSEN's power cut map, no key. It isn't a documented open data product, so it could change.
+  - **Electricity North West** and **SP Energy Networks**: need a free API key each, set in the plugin settings. They use the industry's National Energy Outage format. Their parsers are built from the datasets' published field lists and still need confirming against real records with a key.
+- **Automatic operator** (now the default for new monitors) picks your regional operator from your supply number. On an independent network (e.g. GTC), choose the regional operator for your area instead. Existing monitors keep their chosen operator.
+- Warnings when the chosen operator doesn't match your supply number, or needs a key that isn't set.
+
 ## 1.00.8 (2026-12-18)
 
 **Gas Works Monitor** (new device)

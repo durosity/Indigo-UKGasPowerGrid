@@ -47,7 +47,7 @@ import plugin as P
 from providers import PROVIDERS
 
 rows = json.load(open(os.path.join(HERE, "npg_sample_2026-12-13.json")))
-plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.8", {"pollMinutes": 5})
+plug = P.Plugin("x", "UK Gas & Power Grid", "1.00.9", {"pollMinutes": 5})
 class Trig:
     def __init__(s, i, t, props): s.id, s.pluginTypeId, s.pluginProps = i, t, props
 for i, t in enumerate(["powerCutStarted", "powerRestored", "restorationTimeChanged", "plannedWorkAnnounced"]):
@@ -66,7 +66,7 @@ plug.deviceStartComm(near)
 plug.deviceStartComm(dev)
 
 def run(data, label):
-    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(data)
+    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: PROVIDERS["northernPowergrid"]._group(data)
     fired.clear(); log.clear(); plug._poll_all()
     print(f"\n== {label}\n status: {dev.states['status']}\n on: {dev.states['onOffState']}  ref: {dev.states['reference']}"
           f"  by: {dev.states['matchedBy']} ({dev.states['networkLevel']})  dist: {dev.states['distance']}  ETR: {dev.states['estimatedRestoration']}  window: {dev.states['restorationWindow']}")
@@ -82,7 +82,7 @@ run(later, "2. ETR moved")
 gone = [r for r in later if r["reference"] != "INCD-848257-A"]
 run(gone, "3. incident cleared")
 run(later, "4. incident back (new cut)")
-def fail(s, timeout=30): raise P.ProviderError("Northern Powergrid: HTTP 503")
+def fail(s, timeout=30, **k): raise P.ProviderError("Northern Powergrid: HTTP 503")
 PROVIDERS["northernPowergrid"].fetch = fail
 for n in range(3): plug._poll_all()
 print("\n== 5. feed down x3\n status:", dev.states["status"], "| feedOk:", dev.states["feedOk"], "| errors:", [m for l, m in log if l == "error"])
@@ -182,7 +182,7 @@ home = Dev(60, "Home Power", {"provider": "northernPowergrid", "homePostcode": "
 indigo.devices[60] = home
 for i, t in enumerate(["housePowerLost", "housePowerRestored"], start=300):
     plug.triggerStartProcessing(Trig(i, t, {"deviceId": "any"}))
-PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows)
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: PROVIDERS["northernPowergrid"]._group(rows)
 plug.deviceStartComm(home)
 plug._poll_all()
 print(" startup:", home.states["status"], "|", home.states["housePower"], "|", home.states["diagnosis"], "| on:", home.states["onOffState"])
@@ -199,7 +199,7 @@ print("   history:", home.states["lastPowerCut"], home.states["lastPowerCutDurat
 # operator then reports an incident at our postcode
 rep_rows = copy.deepcopy([r for r in rows if r["reference"] == "INCD-848257-A"])
 for r in rep_rows: r["postcode"] = ["NE1 8QH"]; r["lat"], r["lng"] = 54.978423, -1.610589
-PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + rep_rows)
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: PROVIDERS["northernPowergrid"]._group(rows + rep_rows)
 fired.clear(); plug._poll_all()
 print(" operator reports it:", home.states["status"], "| fired:", fired)
 print("   diagnosis:", home.states["diagnosis"], "| history ref:", home.states["lastPowerCutReference"])
@@ -224,7 +224,7 @@ start = datetime.now(timezone.utc) + timedelta(minutes=45)
 for r in soon:
     r["loggedtime"] = start.isoformat(); r["isaffected"] = 0; r["reference"] = "PPCR99999"
     r["postcode"] = ["NE1 8QH"]; r["lat"], r["lng"] = 54.978423, -1.610589
-PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + soon)
+PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: PROVIDERS["northernPowergrid"]._group(rows + soon)
 fired.clear(); log.clear(); plug._poll_all()
 print(" first poll:", home.states["status"], "| plannedUpcoming:", home.states["plannedUpcoming"], "| fired:", fired)
 fired.clear(); plug._poll_all()
@@ -297,7 +297,7 @@ lv_far = copy.deepcopy(lv_rows)
 for r in lv_far: r["reference"] = "INCD-LV-OTHER"; r["lat"], r["lng"] = 55.028423, -1.650589
 
 def feed(extra):
-    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30: PROVIDERS["northernPowergrid"]._group(rows + extra)
+    PROVIDERS["northernPowergrid"].fetch = lambda s, timeout=30, **k: PROVIDERS["northernPowergrid"]._group(rows + extra)
 
 # 1) no API key: network states from the supply number only, no lookups
 plug.pluginPrefs["npgApiKey"] = ""
@@ -417,3 +417,56 @@ print(" posts parsed:", len(parsed), "| with location:", sum(1 for p in parsed i
       "| supply-off:", sum(1 for p in parsed if p.supply_off))
 for p in parsed[:3]:
     print(f"   {p.kind:9} {p.location[:40]:40} {p.start}..{p.end}")
+
+
+# ======================================================================
+# 1.00.9: all regional operators
+# ======================================================================
+print("\n######## ALL OPERATORS")
+import csv as _csv
+from providers import PROVIDERS as _P
+from providers.neo_keyed import neo_incident
+_ukpn = _P["ukPowerNetworks"].parse(_json.load(open(os.path.join(HERE, "ukpn_live_2026-12-18.json"))),
+                                    {r["fault_id"]: r["voltage"] for r in _json.load(open(os.path.join(HERE, "ukpn_neo_2026-12-18.json")))})
+_nged = _P["nationalGrid"].parse(list(_csv.DictReader(open(os.path.join(HERE, "nged_2026-12-18.csv"), encoding="utf-8-sig"))))
+_ssen = _P["ssen"].parse(_json.load(open(os.path.join(HERE, "ssen_2026-12-18.json")))["Faults"])
+for name, incs in (("UK Power Networks", _ukpn), ("National Grid", _nged), ("SSEN", _ssen)):
+    print(f" {name:18} {len(incs):3} active | planned {sum(i.planned for i in incs)} | HV {sum('HV' in i.voltage for i in incs)}"
+          f" | unknown voltage {sum(not i.voltage for i in incs)} | postcodes {sum(len(i.points) for i in incs)}")
+
+# NEO rows built from the published field lists (ENW / SPEN), incl. awkward value forms
+enw_rows = [
+    {"fault_id": "ENW-1", "location_latitude": 53.48, "location_longitude": -2.24, "postcode": "M1 1AA, M1 1AB",
+     "voltagelevel": "hv", "status": "In Progress", "etr": "2026-12-18T22:00:00+00:00", "confirmedoff": 120,
+     "planned": False, "outage_start_date": "2026-12-18T15:00:00+00:00", "date_time_of_restoration": None},
+    {"fault_id": "ENW-2", "geo_point_2d": {"lat": 53.5, "lon": -2.3}, "postcode": "['M2 2AA']", "voltagelevel": "LV",
+     "status": "Restored", "planned": "false", "date_time_of_restoration": "2026-12-18T12:00:00+00:00"},
+    {"fault_id": "ENW-3", "location_latitude": 53.4, "location_longitude": -2.2, "postcode": "M3 3AA",
+     "voltagelevel": "LV", "status": "Awaiting", "planned": "true", "outage_start_date": "2099-01-01T09:00:00"},
+]
+_enw = [i for i in (neo_incident(_P["electricityNorthWest"], r) for r in enw_rows) if i]
+print(" ENW (synthetic):", [(i.reference, i.voltage, i.planned, any(p.affected for p in i.points), [p.postcode for p in i.points]) for i in _enw])
+spen_rows = [{"fault_id": "SP-1", "dno": "SP Distribution", "status": "In Progress", "planned": 0, "voltage": "LV",
+              "location_latitude": 55.86, "location_longitude": -4.25, "post_code": "G1 1AA"},
+             {"fault_id": "UK-9", "dno": "UK Power Networks", "status": "In Progress", "planned": 0, "voltage": "LV",
+              "location_latitude": 51.5, "location_longitude": -0.1, "post_code": "SW1A 1AA"}]
+print(" SPEN keeps own rows only:", [i.reference for i in _P["spEnergyNetworks"].parse(spen_rows)])
+try:
+    _P["electricityNorthWest"].fetch(plug.session, api_key="")
+except Exception as e:
+    print(" ENW without key:", e)
+
+# automatic operator selection
+print(" auto from supply number:", {d: plug._provider_id({"provider": "auto", "distributorId": d}) or "-"
+                                    for d in ("10", "11", "13", "15", "16", "17", "20", "23", "27", "none")})
+print(" explicit choice wins:", plug._provider_id({"provider": "ssen", "distributorId": "15"}))
+plug._lookup_postcode = lambda pc: {"latitude": 54.97, "longitude": -1.61, "region": "North East"}
+def _val(props):
+    log.clear(); r = plug.validateDeviceConfigUi(dict({"homePostcode": "NE1 8QH", "radius": "1", "extraPostcodes": "",
+                                                        "houseDevice": "none"}, **props), "powerCutMonitor", 0)
+    return ("ok" if r[0] else f"error: {dict(r[2])}") + (f" | warnings: {[m for l, m in log if l == 'warning']}" if log else "")
+print(" validate auto + 15:", _val({"provider": "auto", "distributorId": "15"}))
+print(" validate auto + 27 (IDNO):", _val({"provider": "auto", "distributorId": "27"})[:120])
+print(" validate auto, no supply no.:", _val({"provider": "auto", "distributorId": "none"})[:90])
+print(" validate NPg + 27:", _val({"provider": "northernPowergrid", "distributorId": "27"}))
+print(" validate ENW, no key:", _val({"provider": "electricityNorthWest", "distributorId": "16"})[:160])

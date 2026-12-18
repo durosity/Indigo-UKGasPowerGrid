@@ -52,7 +52,18 @@ Threshold triggers fire **once when the threshold is crossed**, not on every upd
 
 ## Power Cut Monitor
 
-Currently covers **Northern Powergrid** (North East England, Yorkshire and northern Lincolnshire). More operators will follow; see [ROADMAP.md](ROADMAP.md).
+Covers **every regional electricity network in Great Britain**. *Automatic* picks yours from your supply number:
+
+| Operator | Area | Supply numbers | Key needed |
+| --- | --- | --- | --- |
+| Northern Powergrid | North East, Yorkshire, northern Lincolnshire | 15, 23 | No (optional key adds substation matching) |
+| UK Power Networks | London, East of England, South East | 10, 12, 19 | No |
+| National Grid | East and West Midlands, South Wales, South West | 11, 14, 21, 22 | No |
+| SSEN | North of Scotland, Southern England | 17, 20 | No |
+| Electricity North West | Greater Manchester, Lancashire, Cumbria | 16 | Yes, free |
+| SP Energy Networks | Merseyside, Cheshire, North Wales, central and southern Scotland | 13, 18 | Yes, free |
+
+Keys are set in the plugin settings, with instructions next to each field. Northern Ireland (NIE Networks) isn't covered.
 
 The device is a sensor, so it works with HomeKit bridges. It turns on for unplanned power cuts affecting your area, and optionally for planned work too.
 
@@ -137,6 +148,7 @@ This plugin uses data from:
 - **Carbon Intensity API**, by NESO.
 - **Elexon Insights (BMRS)**.
 - **Northern Powergrid Open Data**, under the Northern Powergrid Open Data Licence.
+- **UK Power Networks Open Data Portal**, **National Grid Electricity Distribution Connected Data**, **SSEN Powertrack**, **Electricity North West** and **SP Energy Networks** open data portals.
 - **[postcodes.io](https://postcodes.io)**, using Ordnance Survey, Royal Mail and ONS data.
 - **Northern Gas Networks**' published works and incident posts.
 - **OpenStreetMap** place lookups via Nominatim, © OpenStreetMap contributors (ODbL).

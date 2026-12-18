@@ -63,7 +63,7 @@ class NorthernPowergrid(Provider):
     region = "North East England, Yorkshire and northern Lincolnshire"
     attribution = "Supported by Northern Powergrid Open Data"
 
-    def fetch(self, session, timeout=30):
+    def fetch(self, session, timeout=30, api_key=None):
         try:
             resp = session.get(EXPORT_URL, timeout=timeout)
         except Exception as exc:   # requests raises several types; all mean "no data"

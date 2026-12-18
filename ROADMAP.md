@@ -6,11 +6,11 @@
 - Other gas distribution networks (Cadent, SGN, Wales & West) for nationwide coverage, if they publish similar posts.
 
 ## Power cuts: nationwide coverage
-- Add providers for other operators with open live feeds: UK Power Networks, National Grid Electricity Distribution, SSEN.
-- Electricity North West and SP Energy Networks need a sign-in for live data. Investigate API keys.
-- Pick the operator automatically from the supply number (done for identification in 1.00.5; each regional operator still needs its own feed provider).
-- Look at the Energy Networks Association's National Energy Outage API (access on request) as a single nationwide source.
-- Northern Ireland (NIE Networks). Note that grid intensity data covers Great Britain only.
+- All 14 regional networks in Great Britain shipped in 1.00.9.
+- Confirm the Electricity North West and SP Energy Networks parsers against real records once someone with a key can test. SP Energy Networks' dataset has a "dno" column, so it may hold every operator's outages in the national format; worth checking.
+- UK Power Networks' live feed has no voltage for some incidents (planned work, and faults not yet in its national dataset). These count only by postcode or substation.
+- Northern Ireland (NIE Networks): check whether its power cut map has a usable feed.
+- Substation matching is Northern Powergrid-only for now. UK Power Networks and SSEN publish network detail that could support it.
 
 ## Power cuts: Northern Powergrid extras
 - Substation matching shipped in 1.00.5. About half of Northern Powergrid's substation areas have no upstream site recorded, so upstream matching only works where the data has one.

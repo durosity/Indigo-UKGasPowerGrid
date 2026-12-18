@@ -68,7 +68,8 @@ class Provider:
     name = ""
     region = ""                # human description of the area covered
     attribution = ""           # licence credit for README / logs
+    key_pref = ""              # plugin pref holding this provider's API key, if it needs one
 
-    def fetch(self, session, timeout=30):
+    def fetch(self, session, timeout=30, api_key=None):
         """Return a list of Incident. Raise ProviderError on failure."""
         raise NotImplementedError

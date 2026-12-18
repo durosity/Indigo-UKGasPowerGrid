@@ -318,12 +318,12 @@
 			<Field id="homeLat" type="textfield" defaultValue="" hidden="true"/>
 			<Field id="homeLng" type="textfield" defaultValue="" hidden="true"/>
 
-			<Field id="provider" type="menu" defaultValue="northernPowergrid">
+			<Field id="provider" type="menu" defaultValue="auto">
 				<Label>Network operator:</Label>
 				<List class="self" method="providerList"/>
 			</Field>
 			<Field id="providerNote" type="label" fontSize="small" fontColor="darkgray">
-				<Label>Covers North East England, Yorkshire and northern Lincolnshire. More of the UK will follow. If your estate is on an independent network (e.g. GTC), choose the operator that supplies the surrounding area.</Label>
+				<Label>Automatic picks your regional operator from your supply number. Covers all of Great Britain: Electricity North West and SP Energy Networks need a free API key in the plugin settings. If your estate is on an independent network (e.g. GTC), choose the regional operator for your area.</Label>
 			</Field>
 			<Field id="distributorId" type="menu" defaultValue="none">
 				<Label>Supply number starts with:</Label>

@@ -43,6 +43,7 @@ MIN_POLL_MIN, MAX_POLL_MIN = 2, 60
 FAILS_BEFORE_ERROR = 3          # consecutive failed downloads tolerated quietly
 KM_PER_MILE = 1.609344
 NPG_REGIONS = ("North East", "Yorkshire and The Humber")
+AUTO = "auto"                   # provider chosen from the supply number
 
 # States that change on every poll; kept out of the SQL Logger history
 SQL_IGNORE = {
@@ -149,7 +150,7 @@ class Plugin(indigo.PluginBase):
         }
         self._register_house(dev)
         self._house_check(dev, render=False)
-        provider = PROVIDERS.get(dev.pluginProps.get("provider", ""))
+        provider = self._provider_for(dev)
         dev.updateStateOnServer("provider", provider.name if provider else "")
         self.next_poll = 0          # check straight away
         self.logger.debug(f"{dev.name}: started")
@@ -245,8 +246,21 @@ class Plugin(indigo.PluginBase):
     # ------------------------------------------------------------------
     # Device config
     # ------------------------------------------------------------------
+    def _provider_id(self, props):
+        """The monitor's operator: its own choice, or from the supply number when 'auto'."""
+        pid = props.get("provider", AUTO) or AUTO
+        if pid == AUTO:
+            net = describe_network(props.get("distributorId", ""))
+            pid = net["provider"] if net and net["provider"] else ""
+        return pid
+
+    def _provider_for(self, dev):
+        return PROVIDERS.get(self._provider_id(dev.pluginProps))
+
     def providerList(self, filter="", valuesDict=None, typeId="", targetId=0):
-        return [(p.id, p.name) for p in PROVIDERS.values()]
+        items = [(AUTO, "Automatic (from your supply number)")]
+        items += [(p.id, f"{p.name} ({p.region})") for p in PROVIDERS.values()]
+        return items
 
     def getDeviceList(self, filter="", valuesDict=None, typeId="", targetId=0):
         """Grid Intensity devices, for Grid Intensity events and actions."""
@@ -284,9 +298,18 @@ class Plugin(indigo.PluginBase):
             return self._validate_gas(valuesDict)
         errors = indigo.Dict()
         net = describe_network(valuesDict.get("distributorId", ""))
-        if net and not net["independent"] and net["provider"] != valuesDict.get("provider"):
-            self.logger.warning(f"Supply number {net['id']} is {net['label']}, which this plugin can't "
-                                "monitor yet. Power cuts from the chosen operator won't cover your home.")
+        chosen = valuesDict.get("provider", AUTO) or AUTO
+        if chosen == AUTO:
+            if not net:
+                errors["provider"] = ("Automatic needs your supply number. Set 'Supply number starts with', "
+                                      "or choose your operator here.")
+            elif net["independent"]:
+                errors["provider"] = (f"Supply number {net['id']} is {net['label']}, an independent network. "
+                                      "Choose the regional operator for your area here; its feed covers the "
+                                      "network your estate connects to.")
+        elif net and not net["independent"] and net["provider"] and net["provider"] != chosen:
+            self.logger.warning(f"Supply number {net['id']} is {net['label']}, but this monitor is set to "
+                                f"{PROVIDERS[chosen].name}. Choose Automatic unless you mean to watch another area.")
         if valuesDict.get("houseDevice", "none") not in ("", "none"):
             if not valuesDict.get("houseState"):
                 errors["houseState"] = "Choose the state that shows mains power."
@@ -298,8 +321,12 @@ class Plugin(indigo.PluginBase):
             elif not str(valuesDict.get("houseOffValue", "")).strip():
                 errors["houseOffValue"] = "Enter the value that means mains is off, e.g. true."
 
-        if valuesDict.get("provider") not in PROVIDERS:
+        if chosen != AUTO and chosen not in PROVIDERS:
             errors["provider"] = "Choose a network operator."
+        pid = self._provider_id(valuesDict)
+        if pid in PROVIDERS and PROVIDERS[pid].key_pref and not str(self.pluginPrefs.get(PROVIDERS[pid].key_pref, "")).strip():
+            self.logger.warning(f"{PROVIDERS[pid].name} needs a free API key in the plugin settings before "
+                                "this monitor can see power cuts.")
 
         home = normalise_postcode(valuesDict.get("homePostcode", ""))
         if not POSTCODE_RE.match(home):
@@ -315,7 +342,7 @@ class Plugin(indigo.PluginBase):
                 valuesDict["homeLng"] = str(found["longitude"])
                 valuesDict["homePostcode"] = pretty_postcode(home)
                 region = found.get("region") or ""
-                if valuesDict.get("provider") == "northernPowergrid" and region not in NPG_REGIONS:
+                if pid == "northernPowergrid" and region not in NPG_REGIONS:
                     self.logger.warning(
                         f"{pretty_postcode(home)} is in {region or 'an area'} that Northern Powergrid "
                         f"may not supply. The monitor will work but may never see incidents.")
@@ -408,7 +435,7 @@ class Plugin(indigo.PluginBase):
         monitors = list(self._monitors())
         if not monitors:
             return
-        for pid in {d.pluginProps.get("provider", "") for d in monitors}:
+        for pid in {self._provider_id(d.pluginProps) for d in monitors}:
             if pid in PROVIDERS:
                 self._fetch(PROVIDERS[pid])
         for dev in monitors:
@@ -422,7 +449,8 @@ class Plugin(indigo.PluginBase):
             "incidents": [], "ok": False, "fetched": None, "fails": 0, "error": "", "error_logged": False,
         })
         try:
-            incidents = provider.fetch(self.session)
+            key = str(self.pluginPrefs.get(provider.key_pref, "") or "").strip() if provider.key_pref else None
+            incidents = provider.fetch(self.session, api_key=key)
         except ProviderError as exc:
             feed["fails"] += 1
             feed["ok"] = False
@@ -471,7 +499,7 @@ class Plugin(indigo.PluginBase):
 
     def _update_device(self, dev):
         rt = self.runtime.get(dev.id)
-        provider = PROVIDERS.get(dev.pluginProps.get("provider", ""))
+        provider = self._provider_for(dev)
         feed = self.feeds.get(provider.id) if provider else None
         now = datetime.now(timezone.utc)
 
@@ -954,7 +982,7 @@ class Plugin(indigo.PluginBase):
         return str(self.pluginPrefs.get("npgApiKey", "") or "").strip()
 
     def _areas_enabled(self, dev):
-        return (dev.pluginProps.get("provider") == "northernPowergrid"
+        return (self._provider_id(dev.pluginProps) == "northernPowergrid"
                 and dev.pluginProps.get("useSubstation", True) and bool(self._api_key()))
 
     def _log_area_error(self, msg):
@@ -1611,7 +1639,7 @@ class Plugin(indigo.PluginBase):
             self.logger.info("No power cut monitors set up yet")
             return
         for dev in monitors:
-            feed = self.feeds.get(dev.pluginProps.get("provider", ""))
+            feed = self.feeds.get(self._provider_id(dev.pluginProps))
             if not feed or not feed["ok"]:
                 self.logger.info(f"{dev.name}: no feed data yet")
                 continue
